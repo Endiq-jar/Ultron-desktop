@@ -1,0 +1,23 @@
+# Security (current implementation)
+
+## Existing Windows controls
+
+Use the existing Python policy in `ultron.security` and the consent-aware execution paths. The three permission levels are `SAFE`, `CONFIRMATION_REQUIRED`, and `DENIED`. Denied operations remain unavailable; confirmation-required operations must show the user the action and await approval. A model response or package manifest is not authorization.
+
+## Agent boundaries
+
+Agents receive only explicitly listed tool names. `AgentContext.call_tool` checks tool registration, agent allowlisting, permission tier, confirmation callback, cancellation, and call budget on each call. The orchestrator never interprets arbitrary model text as code. Cancellation is cooperative and cannot preempt a blocking native handler; handlers should be short-running or implement their own timeout.
+
+## Package boundaries
+
+Package manifests are data. The package manager does not import a manifest entrypoint, execute generated source, or resolve arbitrary external dependencies. It dispatches only a handler explicitly registered by trusted application code. Activation resets on process restart. Permission requests cannot include `DENIED`; confirmation-required calls need a separate authorization callback.
+
+This is not an operating-system sandbox. Do not register untrusted code as a trusted handler. An actual isolated runtime for user-generated packages is future work.
+
+## Memory and local data
+
+Memory is local SQLite data and is searchable only after explicit approval. Users may delete a record or clear the store. Existing configuration, conversations, logs, credentials, and new database files belong to the local runtime data area and are excluded from Git. Back up the local `data/` directory before upgrades.
+
+## Reporting and known limitations
+
+Do not place keys, tokens, conversation histories, database files, or personal logs in source control. Provider/model identifiers and service availability require live verification; no connectivity or compatibility is implied by configuration values. This milestone has not completed a full third-party dependency/security audit or Windows sandbox review.

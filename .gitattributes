@@ -1,0 +1,2 @@
+# Keep Windows launch scripts in the line-ending format expected by cmd.exe.
+*.bat text eol=crlf

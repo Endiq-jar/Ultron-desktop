@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ULTRON — Your Intelligent Windows Companion.
+"""ULTRONLLM — An extensible AI desktop intelligence system for Windows.
 
 Main entry point. Performs lightweight Python compatibility and dependency checks,
 enables high-DPI scaling on Windows 10/11, configures redacted logging, and launches
@@ -21,7 +21,7 @@ if str(ROOT_DIR) not in sys.path:
 def _check_python_version() -> None:
     if sys.version_info < (3, 11):
         print(
-            f"[ULTRON] Python 3.11+ is required (3.13+ recommended). "
+            f"[ULTRONLLM] Python 3.11+ is required (3.13+ recommended). "
             f"Detected Python {sys.version.split()[0]}.",
             file=sys.stderr,
         )
@@ -37,7 +37,7 @@ def _check_required_dependencies() -> None:
             missing.append(pkg)
     if missing:
         print(
-            "[ULTRON] Missing required dependencies: " + ", ".join(missing) + "\n"
+            "[ULTRONLLM] Missing required dependencies: " + ", ".join(missing) + "\n"
             "Run 'run.bat' on Windows or 'pip install -r requirements.txt' to install them.",
             file=sys.stderr,
         )
@@ -92,10 +92,10 @@ def main() -> int:
 
         return launch_app()
     except KeyboardInterrupt:
-        logger.info("ULTRON interrupted by user.")
+        logger.info("ULTRONLLM interrupted by user.")
         return 0
     except Exception as exc:
-        logger.exception("Fatal error launching ULTRON.")
+        logger.exception("Fatal error launching ULTRONLLM.")
         try:
             import tkinter as tk
             from tkinter import messagebox
@@ -103,12 +103,12 @@ def main() -> int:
             tmp = tk.Tk()
             tmp.withdraw()
             messagebox.showerror(
-                "ULTRON Startup Error",
-                f"ULTRON failed to start:\n\n{exc}\n\nCheck data/logs/ultron.log for details.",
+                "ULTRONLLM Startup Error",
+                f"ULTRONLLM failed to start:\n\n{exc}\n\nCheck data/logs/ultron.log for details.",
             )
             tmp.destroy()
         except Exception:
-            print(f"[ULTRON] Fatal startup error: {exc}", file=sys.stderr)
+            print(f"[ULTRONLLM] Fatal startup error: {exc}", file=sys.stderr)
         return 1
 
 

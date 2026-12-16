@@ -1,4 +1,4 @@
-"""ULTRON Desktop Application — Tkinter UI with obsidian/charcoal & deep crimson theme.
+"""ULTRONLLM Desktop Application — Tkinter UI with obsidian/charcoal & deep crimson theme.
 
 All network calls, file searches, and system probes run off the main UI thread.
 Background threads communicate strictly through ``self._ui_queue`` so Tkinter widgets
@@ -112,7 +112,7 @@ NAV_ITEMS: tuple[tuple[str, str], ...] = (
     ("commands", "Command Center"),
     ("providers", "AI Providers"),
     ("settings", "Settings"),
-    ("about", "About ULTRON"),
+    ("about", "About ULTRONLLM"),
 )
 
 _LABEL_TO_MODE = {label: mode for mode, label in AI_MODE_LABELS.items()}
@@ -219,7 +219,7 @@ class UltronApp:
         self._start_queue_pump()
 
         self.root.protocol("WM_DELETE_WINDOW", self.shutdown)
-        logger.info("ULTRON desktop interface initialized (v%s).", APP_VERSION)
+        logger.info("ULTRONLLM desktop interface initialized (v%s).", APP_VERSION)
 
     # ------------------------------------------------------------------
     # Window & shell layout
@@ -673,7 +673,7 @@ class UltronApp:
         if not convs:
             tk.Label(
                 self._home_recent_box,
-                text="No conversations yet. Open AI Chat to start talking with ULTRON.",
+                text="No conversations yet. Open AI Chat to start talking with ULTRONLLM.",
                 bg=c["bg_card"],
                 fg=c["text_muted"],
                 font=FONTS["small"],
@@ -953,7 +953,7 @@ class UltronApp:
         if not conv.messages:
             empty = make_card(container, padx=22, pady=20)
             empty.pack(fill=tk.X, padx=16, pady=24)
-            tk.Label(empty, text="Start a conversation with ULTRON", bg=c["bg_card"], fg=c["text_primary"], font=FONTS["heading"]).pack(anchor="w")
+            tk.Label(empty, text="Start a conversation with ULTRONLLM", bg=c["bg_card"], fg=c["text_primary"], font=FONTS["heading"]).pack(anchor="w")
             tk.Label(
                 empty,
                 text=(
@@ -1180,7 +1180,7 @@ class UltronApp:
 
     def _attach_text_file_clicked(self) -> None:
         paths = filedialog.askopenfilenames(
-            title="Upload File(s) to ULTRON AI",
+            title="Upload File(s) to ULTRONLLM AI",
             filetypes=[
                 ("All Supported", "*.md *.txt *.pdf *.png *.jpg *.jpeg *.webp *.gif *.docx *.xlsx *.pptx *.csv *.json *.py *.js *.ts *.html *.css *.zip *.mp3 *.wav *.mp4 *.webm *.log"),
                 ("Images", "*.png *.jpg *.jpeg *.webp *.gif *.bmp"),
@@ -1423,7 +1423,7 @@ class UltronApp:
             if prop.permission == PermissionLevel.DENIED or prop.executor is None:
                 tk.Label(
                     card,
-                    text="Blocked by ULTRON security policy — cannot run.",
+                    text="Blocked by ULTRONLLM security policy — cannot run.",
                     bg=bg_card,
                     fg=c["err"],
                     font=FONTS["badge"],
@@ -1623,7 +1623,7 @@ class UltronApp:
             messagebox.showwarning(
                 "Secret Detected",
                 "Your message appears to contain an API key or secret token. "
-                "ULTRON will redact it before saving to history. Store API keys only in Settings.",
+                "ULTRONLLM will redact it before saving to history. Store API keys only in Settings.",
                 parent=self.root,
             )
 
@@ -2100,7 +2100,7 @@ class UltronApp:
         self._page_header(
             page,
             "File Search",
-            "Read-only filename and extension search. ULTRON never modifies, moves, or deletes files silently.",
+            "Read-only filename and extension search. ULTRONLLM never modifies, moves, or deletes files silently.",
         )
 
         # Controls card
@@ -2312,7 +2312,7 @@ class UltronApp:
         self._page_header(
             page,
             "Command Center",
-            "Natural-language PC commands enforced strictly by ULTRON's 3-tier security allowlist.",
+            "Natural-language PC commands enforced strictly by ULTRONLLM's 3-tier security allowlist.",
         )
 
         bar_card = make_card(page, padx=16, pady=14)
@@ -2951,7 +2951,7 @@ class UltronApp:
 
         tk.Label(
             par_card,
-            text="Note: Gemini 4 models (e.g. gemini-4-hydrogen) manage sampling internally, so ULTRON automatically omits temperature for them while applying it to Ollama and legacy Gemini models.",
+            text="Note: Gemini 4 models (e.g. gemini-4-hydrogen) manage sampling internally, so ULTRONLLM automatically omits temperature for them while applying it to Ollama and legacy Gemini models.",
             bg=c["bg_card"],
             fg=c["text_muted"],
             font=FONTS["badge"],
@@ -3391,7 +3391,7 @@ class UltronApp:
             self._prov_oll_info.configure(text=res.message)
 
     # ------------------------------------------------------------------
-    # Page 9: About ULTRON
+    # Page 9: About ULTRONLLM
     # ------------------------------------------------------------------
     def _build_about_page(self) -> None:
         c = COLORS
@@ -3527,7 +3527,7 @@ class UltronApp:
         if self._closing:
             return
         self._closing = True
-        logger.info("Shutting down ULTRON cleanly...")
+        logger.info("Shutting down ULTRONLLM cleanly...")
 
         if self._chat_cancel is not None:
             self._chat_cancel.set()
@@ -3554,7 +3554,7 @@ class UltronApp:
 
 
 def launch_app(data_dir: Path | None = None) -> int:
-    """Create the Tk root window and run ULTRON's main loop."""
+    """Create the Tk root window and run ULTRONLLM's main loop."""
     root = tk.Tk()
     app = UltronApp(root, data_dir=data_dir)
     try:

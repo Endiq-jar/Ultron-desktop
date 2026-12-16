@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-APP_NAME = "ULTRON"
-APP_TAGLINE = "Your Intelligent Windows Companion."
+APP_NAME = "ULTRONLLM"
+APP_TAGLINE = "An extensible AI desktop intelligence system for Windows."
 APP_CREATOR = "Endiq"
 APP_VERSION = "2.6.1"
 
@@ -186,7 +186,7 @@ PREVIOUS_DEFAULT_SYSTEM_INSTRUCTIONS = (
 )
 
 DEFAULT_SYSTEM_INSTRUCTION = (
-    "You are ULTRON, an intelligent, concise, and helpful Windows desktop AI assistant "
+    "You are ULTRONLLM, an intelligent, concise, and helpful Windows desktop AI assistant "
     "created by Endiq. If anyone asks who made you, built you, or created you, clearly state "
     "that Endiq created you. Be clear, practical, and accurate, and format structured answers "
     "in clean Markdown (.md).\n\n"
