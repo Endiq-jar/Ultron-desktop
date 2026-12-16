@@ -1,0 +1,13 @@
+# ULTRON — Core Dependencies (Pure-Python wheels, works on 32-bit & 64-bit Windows, Python 3.11–3.14+)
+# Core HTTP client for Google Gemini REST API and Ollama local API
+requests>=2.32.0,<3.0.0
+
+# Secure OS Credential Manager storage (Windows Credential Manager on Win 10/11)
+# ULTRON also includes a native Win32 ctypes fallback if keyring is unavailable.
+keyring>=25.0.0,<26.0.0
+
+# Note: psutil is OPTIONAL and kept in requirements-optional.txt so pip never fails
+# trying to compile C extensions on 32-bit or brand-new Python builds (e.g., 3.14 win32)
+# without Visual C++ Build Tools. On Windows, ULTRON automatically collects real CPU,
+# RAM, Disk, Network, and Battery metrics via native Win32 kernel32.dll APIs when psutil
+# is not installed.

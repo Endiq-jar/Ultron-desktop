@@ -1,0 +1,141 @@
+"""Tests for Hybrid AI Brain routing, fallback guarantees, and context trimming."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+from ultron import AI_MODE_GEMINI, AI_MODE_HYBRID, AI_MODE_OLLAMA
+from ultron.brain import (
+    BADGE_GEMINI,
+    BADGE_HYBRID_FALLBACK,
+    BADGE_OLLAMA,
+    UltronBrain,
+    trim_messages_for_context,
+)
+from ultron.config import ConfigManager, UltronConfig
+from ultron.credentials import CredentialStore
+from ultron.exceptions import (
+    ProviderConnectionError,
+    ProviderError,
+    RateLimitError,
+    SecurityRefusalError,
+    UserCancelledError,
+)
+from ultron.gemini_client import GeminiResponse
+from ultron.ollama_client import OllamaResponse
+
+
+def _build_brain(tmp_path: Path, cfg: UltronConfig, gemini_key: str = "") -> tuple[UltronBrain, MagicMock, MagicMock]:
+    store = CredentialStore(tmp_path, use_system_store=False)
+    cm = ConfigManager(tmp_path, credential_store=store)
+    cm.save(cfg, new_gemini_api_key=gemini_key or None)
+    gem = MagicMock()
+    oll = MagicMock()
+    brain = UltronBrain(cm, gemini_client=gem, ollama_client=oll)
+    return brain, gem, oll
+
+
+def test_hybrid_selects_gemini_first(tmp_path: Path) -> None:
+    cfg = UltronConfig(ai_mode=AI_MODE_HYBRID, ollama_model="llama3.2")
+    brain, gem, oll = _build_brain(tmp_path, cfg, gemini_key="AIzaSyHYBRIDKEY1234567890abcdefghijkl")
+    gem.generate_chat.return_value = GeminiResponse(text="From Gemini", model="gemini-4-hydrogen")
+
+    resp = brain.ask([{"role": "user", "content": "Hi"}])
+    assert resp.text == "From Gemini"
+    assert resp.provider_badge == BADGE_GEMINI
+    assert resp.fallback_used is False
+    gem.generate_chat.assert_called_once()
+    oll.chat.assert_not_called()
+
+
+def test_hybrid_falls_back_to_ollama_on_recoverable_error(tmp_path: Path) -> None:
+    cfg = UltronConfig(ai_mode=AI_MODE_HYBRID, ollama_model="llama3.2")
+    brain, gem, oll = _build_brain(tmp_path, cfg, gemini_key="AIzaSyHYBRIDKEY1234567890abcdefghijkl")
+    gem.generate_chat.side_effect = RateLimitError("Quota exceeded", provider="gemini")
+    oll.chat.return_value = OllamaResponse(text="From local Ollama", model="llama3.2")
+
+    notices: list[str] = []
+    resp = brain.ask([{"role": "user", "content": "Hi"}], on_provider_notice=notices.append)
+    assert resp.text == "From local Ollama"
+    assert resp.provider_badge == BADGE_HYBRID_FALLBACK
+    assert resp.fallback_used is True
+    assert "Quota" in resp.fallback_reason
+    assert len(notices) == 1
+    gem.generate_chat.assert_called_once()
+    oll.chat.assert_called_once()
+
+
+def test_hybrid_does_not_fallback_on_cancel_or_security_refusal(tmp_path: Path) -> None:
+    cfg = UltronConfig(ai_mode=AI_MODE_HYBRID, ollama_model="llama3.2")
+    brain, gem, oll = _build_brain(tmp_path, cfg, gemini_key="AIzaSyHYBRIDKEY1234567890abcdefghijkl")
+
+    gem.generate_chat.side_effect = UserCancelledError(provider="gemini")
+    with pytest.raises(UserCancelledError):
+        brain.ask([{"role": "user", "content": "Stop me"}])
+    oll.chat.assert_not_called()
+
+    gem.generate_chat.side_effect = SecurityRefusalError("Blocked for safety", provider="gemini")
+    with pytest.raises(SecurityRefusalError):
+        brain.ask([{"role": "user", "content": "Unsafe"}])
+    oll.chat.assert_not_called()
+
+
+def test_hybrid_both_providers_fail_clearly(tmp_path: Path) -> None:
+    cfg = UltronConfig(ai_mode=AI_MODE_HYBRID, ollama_model="llama3.2")
+    brain, gem, oll = _build_brain(tmp_path, cfg, gemini_key="AIzaSyHYBRIDKEY1234567890abcdefghijkl")
+    gem.generate_chat.side_effect = ProviderConnectionError("No internet", provider="gemini")
+    oll.chat.side_effect = ProviderConnectionError("Ollama not running", provider="ollama")
+
+    with pytest.raises(ProviderError) as exc_info:
+        brain.ask([{"role": "user", "content": "Hello"}])
+    msg = str(exc_info.value)
+    assert "Gemini" in msg and "No internet" in msg
+    assert "Ollama" in msg and "Ollama not running" in msg
+
+
+def test_ollama_only_mode_uses_ollama_badge(tmp_path: Path) -> None:
+    cfg = UltronConfig(ai_mode=AI_MODE_OLLAMA, ollama_model="gemma3:4b")
+    brain, gem, oll = _build_brain(tmp_path, cfg)
+    oll.chat.return_value = OllamaResponse(text="Offline answer", model="gemma3:4b")
+
+    resp = brain.ask([{"role": "user", "content": "Hi"}])
+    assert resp.provider_badge == BADGE_OLLAMA
+    assert resp.fallback_used is False
+    gem.generate_chat.assert_not_called()
+
+
+def test_gemini_only_mode_fails_honestly_when_missing_key(tmp_path: Path) -> None:
+    cfg = UltronConfig(ai_mode=AI_MODE_GEMINI)
+    brain, _gem, oll = _build_brain(tmp_path, cfg)
+    with pytest.raises(ProviderError) as exc_info:
+        brain.ask([{"role": "user", "content": "Hello"}])
+    assert "not configured" in str(exc_info.value).lower()
+    oll.chat.assert_not_called()
+
+
+def test_header_status_reflects_real_configuration(tmp_path: Path) -> None:
+    brain, _, _ = _build_brain(tmp_path, UltronConfig(ai_mode=AI_MODE_HYBRID))
+    assert brain.compute_header_status()[0] == "AI NOT CONFIGURED"
+
+    brain.config_manager.save(UltronConfig(ai_mode=AI_MODE_HYBRID, ollama_model="llama3.2"))
+    assert brain.compute_header_status(ollama_running=True)[0] == "LOCAL MODE"
+
+    brain.config_manager.save(
+        UltronConfig(ai_mode=AI_MODE_HYBRID, ollama_model="llama3.2"),
+        new_gemini_api_key="AIzaSySTATUSKEY1234567890abcdefghijkl",
+    )
+    assert brain.compute_header_status(ollama_running=True)[0] == "HYBRID MODE"
+
+    brain.config_manager.save(UltronConfig(ai_mode=AI_MODE_OLLAMA, ollama_model="llama3.2"))
+    assert brain.compute_header_status(ollama_running=False)[0] == "OFFLINE"
+
+
+def test_trim_messages_for_context_caps_count_and_chars() -> None:
+    msgs = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"msg {i} " + ("x" * 200)} for i in range(40)]
+    trimmed = trim_messages_for_context(msgs, max_messages=6, max_chars=700)
+    assert len(trimmed) <= 6
+    assert sum(len(m["content"]) for m in trimmed) <= 700
+    assert trimmed[-1]["content"].startswith("msg 39")
