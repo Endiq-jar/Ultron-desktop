@@ -111,6 +111,22 @@ def parse_command(raw_text: str) -> CommandPlan:
             executor=lambda confirmed, c=exact: run_allowlisted_command(c, confirmed=confirmed),
         )
 
+    # Startup requests should land on the dedicated Startup Apps page, even when the
+    # user mentions Task Manager. The page is the supported Windows UI; ULTRON does
+    # not silently toggle every startup entry because that can disable security/tools.
+    if re.search(r"\b(startup|start-up)\b", low) and re.search(
+        r"\b(open|go|show|manage|disable|turn\s+off)\b", low
+    ):
+        return CommandPlan(
+            raw_input=text,
+            intent="open_startup_apps",
+            permission=PermissionLevel.SAFE,
+            summary=("Open Windows Startup Apps settings. No apps will be disabled automatically; "
+                     "review entries and turn off only apps you recognize and do not need at sign-in."),
+            exact_command="ms-settings:startupapps",
+            executor=lambda _confirmed: open_settings_page("startup"),
+        )
+
     # 2.9 Power Actions: Settings deep pages, volume, media, cleanup, video, web search, desktop tools
     m_settings = re.search(
         r"\b(?:open|go\s+to|show)\s+(?:windows\s+)?settings?\s+(?:to|page|for|->|—)?\s*(?:the\s+)?(.+?)(?:\s+page|\s+settings?)?$",

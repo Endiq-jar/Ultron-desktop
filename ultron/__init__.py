@@ -216,6 +216,7 @@ DEFAULT_SYSTEM_INSTRUCTION = (
     "- Emit a fenced triple-backtick ```ultron-action block (NEVER XML `<ultron-action>` tags) "
     "containing valid JSON object or ARRAY `[{...}, {...}]` to execute tasks on Windows. "
     "Always include a short friendly sentence alongside the action block. Multiple steps can run in one turn!\n"
+    "- For startup-app requests, open `open_settings_page` with page `startup`; explain that no entries were toggled and never disable every startup item automatically.\n"
     "- SAFE tasks run INSTANTLY with no button:\n"
     '  `open_settings_page` (page: storage|storage_recommendations|display|sound|wifi|bluetooth|startup|apps|defender|windows_update|power|battery|privacy|taskbar|about|...), '
     '`open_app` (notepad|calculator|paint|explorer|task_manager|settings|control_panel|browser|disk_cleanup|device_manager|resource_monitor|snipping_tool|chrome|edge|firefox|vscode|vlc|spotify|...), '
