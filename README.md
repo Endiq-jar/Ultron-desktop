@@ -36,7 +36,11 @@ See [INSTALLATION.md](INSTALLATION.md) and [CONFIGURATION.md](CONFIGURATION.md).
 
 ## Existing user data and compatibility
 
-The Python import path remains `ultron.*`; it has not been renamed. Configuration, conversations, logs, and credentials remain under the historical local `data/` location. The existing configuration manager performs legacy key migration and preserves custom system prompts. New repository checkouts do not contain runtime `data/` artifacts: `.gitignore` excludes them so local configuration, conversation history, and logs are not shipped with source. Back up the `data/` directory before manually replacing an existing installation.
+The Python import path remains `ultron.*`; it has not been renamed. Source runs continue to use the historical local `data/` location. The packaged Windows app uses `%LOCALAPPDATA%\ULTRONLLM`; its first-start migration copies legacy configuration, conversations, and restricted fallback secrets only when no newer destination copy exists, and leaves the old files in place. The existing configuration manager performs legacy key migration and preserves custom system prompts. New repository checkouts do not contain runtime `data/` artifacts: `.gitignore` excludes them so local configuration, conversation history, and logs are not shipped with source. Back up the `data/` directory before manually replacing an existing installation.
+
+## Automated Windows build
+
+The GitHub Actions workflow `.github/workflows/autobuild.yml` runs static/security checks and headless tests, then builds a portable Windows x64 onedir bundle with PyInstaller. Successful builds are uploaded as the `ULTRONLLM-Windows-x64` workflow artifact. Frozen builds store mutable config, conversation history, logs, credentials fallback, and memory under `%LOCALAPPDATA%\ULTRONLLM`; on first launch they copy legacy `data/config.json`, `data/conversations.json`, and `.secrets.json` only when corresponding profile files do not already exist. The source installation continues using its existing repository-local `data/` layout.
 
 ## Development and tests
 

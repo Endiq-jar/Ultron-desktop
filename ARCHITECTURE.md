@@ -2,7 +2,7 @@
 
 ## Compatibility boundary
 
-`main.py` launches `ultron.app`; the `ultron` package name and existing settings/history formats remain unchanged. Existing provider clients, command/action modules, Tkinter screens, and the configuration migration path remain in place. `APP_NAME` controls visible product identity; historical action syntax and Python import paths remain compatible.
+`main.py` launches `ultron.app`; the `ultron` package name and existing settings/history formats remain unchanged. Existing provider clients, command/action modules, Tkinter screens, and the configuration migration path remain in place. `APP_NAME` controls visible product identity; historical action syntax and Python import paths remain compatible. Source runs keep repo-local `data/`; frozen builds place mutable data in `%LOCALAPPDATA%\ULTRONLLM` and use `ultron.runtime.migrate_legacy_data` to copy legacy config, conversation history, and restricted fallback credentials only when target files are absent.
 
 ## Current modules
 

@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .. import PROJECT_ROOT
+from .. import DATA_DIR, IS_FROZEN, PROJECT_ROOT
 from ..logger import redact_secrets
 
 MEMORY_FOLDER_NAME = "CDATA-AGI"
@@ -26,7 +26,10 @@ MEMORY_DATABASE_NAME = "memory.sqlite3"
 
 def memory_store_path(base_dir: str | Path | None = None) -> Path:
     """Return the application memory DB under repo ``CDATA-AGI`` (or isolated test data)."""
-    base = Path(base_dir) if base_dir is not None else PROJECT_ROOT
+    if base_dir is not None:
+        base = Path(base_dir)
+    else:
+        base = DATA_DIR if IS_FROZEN else PROJECT_ROOT
     return base / MEMORY_FOLDER_NAME / MEMORY_DATABASE_NAME
 
 

@@ -82,6 +82,10 @@ def main() -> int:
     _enable_windows_dpi_awareness()
     _load_dotenv_if_present()
 
+    from ultron.runtime import migrate_legacy_data
+
+    migrate_legacy_data()
+
     from ultron.logger import get_logger, setup_logging
 
     setup_logging()

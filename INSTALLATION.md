@@ -12,6 +12,6 @@ py -3 -m venv .venv
 .venv\Scripts\python main.py
 ```
 
-Configuration is initialized under `data/`. Existing installations should retain that directory during upgrades. Credentials are configured in application Settings and should not be entered into source files. Local setup has not been verified on every supported Python bitness/version in this environment.
+Source-run configuration is initialized under repository `data/`; retain that folder during source upgrades. The CI-produced frozen bundle writes mutable data under `%LOCALAPPDATA%\ULTRONLLM` and migrates config/history/restricted fallback secrets from an adjacent legacy `data/` folder only when the destination files are absent. The legacy source files remain as a recovery copy. Credentials are configured in application Settings and should not be entered into source files. Local setup has not been verified on every supported Python bitness/version in this environment.
 
 For development checks, install `requirements-dev.txt` in a development environment. PowerShell install/update/diagnose/backup/restore scripts are not yet included in this milestone; `run.bat` remains the supported bootstrap.

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 
 APP_NAME = "ULTRONLLM"
@@ -9,10 +11,20 @@ APP_TAGLINE = "An extensible AI desktop intelligence system for Windows."
 APP_CREATOR = "Endiq"
 APP_VERSION = "2.6.1"
 
-# Project root resolved relative to this package file
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = PROJECT_ROOT / "data"
-ASSETS_DIR = PROJECT_ROOT / "assets"
+# Source runs retain the historical repo-local data layout. Frozen Windows builds
+# keep mutable user state in LocalAppData, never inside PyInstaller's read-only bundle.
+IS_FROZEN = bool(getattr(sys, "frozen", False))
+if IS_FROZEN:
+    PROJECT_ROOT = Path(sys.executable).resolve().parent
+    _local_data_root = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+    DATA_DIR = _local_data_root / "ULTRONLLM"
+    _resource_root = Path(getattr(sys, "_MEIPASS", PROJECT_ROOT))
+    ASSETS_DIR = _resource_root / "assets"
+else:
+    PROJECT_ROOT = Path(__file__).resolve().parent.parent
+    DATA_DIR = PROJECT_ROOT / "data"
+    ASSETS_DIR = PROJECT_ROOT / "assets"
+LEGACY_DATA_DIR = PROJECT_ROOT / "data"
 LOGS_DIR = DATA_DIR / "logs"
 
 # AI mode identifiers (single source of truth across the entire codebase)
