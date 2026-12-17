@@ -87,6 +87,7 @@ from .security import (
     evaluate_text_write,
     evaluate_url,
 )
+from .startup_apps import disable_all_startup_apps
 
 # Match fenced blocks (``` or ~~~) labeled ultron-action / ultron_action (with or without newline),
 # XML-style <ultron-action>...</ultron-action> / <ultron_action>...</ultron_action>,
@@ -143,6 +144,7 @@ _TYPED_CATALOG_ACTIONS: frozenset[str] = frozenset({
     "delete_to_recycle_bin",
     "play_video",
     "search_web",
+    "disable_startup_apps",
     "list_folder",
     "list_processes",
     "clipboard_copy",
@@ -310,17 +312,25 @@ def _build_proposal(data: dict[str, Any], *, allow_consented_commands: bool = Tr
     if action == "download_url":
         url = str(data.get("url", "")).strip()
         fname = str(data.get("filename", "")).strip()
+        scan_virustotal = data.get("scan_virustotal") is True
         dec = evaluate_url(url)
         if dec.level == PermissionLevel.DENIED:
             return ActionProposal(action="download_url", title="Blocked download URL", permission=PermissionLevel.DENIED, reason=dec.reason, preview=url, raw_params=data, status="denied")
         return ActionProposal(
             action="download_url",
-            title=f"Download URL → Downloads{f' ({fname})' if fname else ''}",
+            title=f"{'Download + VirusTotal scan' if scan_virustotal else 'Download'} → CDATA-AGI/Downloads{f' ({fname})' if fname else ''}",
             permission=PermissionLevel.CONFIRMATION_REQUIRED,
-            reason=ai_reason or "Downloads file from this URL into your Downloads folder (100 MB cap). Verify source trust first.",
+            reason=(
+                "Download and upload this file to VirusTotal for analysis. VirusTotal receives a copy; do not scan private/confidential files."
+                if scan_virustotal else
+                "Downloads file into CDATA-AGI/Downloads (100 MB cap); VirusTotal is off. "
+                "It will not be executed. Verify source trust first."
+            ),
             preview=url,
-            raw_params=data,
-            executor=lambda confirmed, u=url, fn=fname: download_url_to_downloads(u, filename=fn, confirmed=confirmed),
+            raw_params={**data, "scan_virustotal": scan_virustotal},
+            executor=lambda confirmed, u=url, fn=fname, scan=scan_virustotal: download_url_to_downloads(
+                u, filename=fn, confirmed=confirmed, scan_virustotal=scan,
+            ),
         )
 
     # ---- v2.5.0 Full Consent Mode Universal Actions (ALWAYS require approval!) ----
@@ -556,6 +566,21 @@ def _build_proposal(data: dict[str, Any], *, allow_consented_commands: bool = Tr
             preview=f"{engine}: {query}",
             raw_params=data,
             executor=lambda _ok, q=query, eng=engine: search_web(q, engine=eng),
+        )
+
+    if action == "disable_startup_apps":
+        return ActionProposal(
+            action=action,
+            title="Disable all enabled Startup Apps",
+            permission=PermissionLevel.CONFIRMATION_REQUIRED,
+            reason=(
+                "Changes Windows StartupApproved entries after you approve. Windows security/antivirus "
+                "entries are protected; machine-wide entries may need administrator rights. "
+                "Task Manager will open afterward for review."
+            ),
+            preview="Disable all currently enabled Task Manager Startup Apps entries",
+            raw_params=data,
+            executor=lambda confirmed: disable_all_startup_apps(confirmed=confirmed),
         )
 
     # ---- Desktop utilities (SAFE, instant) ----

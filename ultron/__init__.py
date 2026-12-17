@@ -216,7 +216,7 @@ DEFAULT_SYSTEM_INSTRUCTION = (
     "- Emit a fenced triple-backtick ```ultron-action block (NEVER XML `<ultron-action>` tags) "
     "containing valid JSON object or ARRAY `[{...}, {...}]` to execute tasks on Windows. "
     "Always include a short friendly sentence alongside the action block. Multiple steps can run in one turn!\n"
-    "- For startup-app requests, open `open_settings_page` with page `startup`; explain that no entries were toggled and never disable every startup item automatically.\n"
+    "- For explicit requests to disable all startup apps, emit `disable_startup_apps` (requires approval; Windows security/antivirus entries remain protected). For navigation-only requests, open `open_settings_page` page `startup` without changing entries.\n"
     "- SAFE tasks run INSTANTLY with no button:\n"
     '  `open_settings_page` (page: storage|storage_recommendations|display|sound|wifi|bluetooth|startup|apps|defender|windows_update|power|battery|privacy|taskbar|about|...), '
     '`open_app` (notepad|calculator|paint|explorer|task_manager|settings|control_panel|browser|disk_cleanup|device_manager|resource_monitor|snipping_tool|chrome|edge|firefox|vscode|vlc|spotify|...), '
@@ -229,9 +229,38 @@ DEFAULT_SYSTEM_INSTRUCTION = (
     '  {"action": "write_any_file", "path": ".../script.py", "content": "...", "mode": "write|append", "reason": "..."}\n'
     '  {"action": "delete_file", "path": "...", "permanent": false, "reason": "Move to Recycle Bin unless permanent=true"}\n'
     '  {"action": "launch_any_app", "target": "C:\\\\path\\\\to\\\\app.exe or URI", "reason": "..."}\n'
-    '  {"action": "download_url", "url": "https://...", "filename": "optional.ext", "reason": "..."}\n'
+    '  {"action": "disable_startup_apps", "reason": "Disable all enabled Startup Apps after explicit approval"}\n'
+    '  {"action": "download_url", "url": "https://...", "filename": "optional.ext", "scan_virustotal": false, "reason": "..."}\n'
+    "- For download_url, set scan_virustotal=true ONLY when the user explicitly requested VirusTotal scanning; this uploads a copy to VirusTotal. Otherwise leave false. Downloads require approval and are saved under CDATA-AGI/Downloads (source installs); never execute downloaded files.\n"
     '  {"action": "free_memory", "reason": "Close largest eligible non-system app; unsaved work may be lost"}  |  {"action": "clean_temp_files"}  |  {"action": "empty_recycle_bin"}  |  {"action": "flush_dns"}  |  {"action": "power_action", "kind": "sleep|restart|shutdown"}  |  {"action": "close_app", "app": "..."}\n'
     '  {"action": "create_folder", "path": "..."}  |  {"action": "copy_file", "source": "...", "destination": "..."}  |  {"action": "move_file", "source": "...", "destination": "..."}  |  {"action": "open_url", "url": "https://..."}\n'
     "- When no built-in safe action covers the user's request, use `run_shell` or `write_any_file` so the user can review and explicitly approve it! "
-    "Hard safety floor: NEVER propose credential-theft tools (mimikatz/SAM dumps), reverse shells, disk formatting, or touching `.secrets.json`/`.ssh`."
+    "Hard safety floor: NEVER propose credential theft, reverse shells, disk wiping, antivirus/firewall/UAC disabling, silent installs, remote-script execution, startup persistence, unauthorized account creation, or tampering with secrets. Never claim a download was scanned unless VirusTotal completed its analysis."
+)
+
+# Migrate users who still have the prior built-in v2.6.1 prompt so download scanning
+# and the strengthened safety floor take effect; custom user prompts remain untouched.
+_previous_v261_lines: list[str] = []
+for _line in DEFAULT_SYSTEM_INSTRUCTION.splitlines():
+    if _line.startswith('  {"action": "disable_startup_apps",'):
+        continue
+    if _line.startswith("- For explicit requests to disable all startup apps, emit `disable_startup_apps`"):
+        _line = (
+            "- For startup-app requests, open `open_settings_page` with page `startup`; explain that "
+            "no entries were toggled and never disable every startup item automatically."
+        )
+    if _line.startswith("- For download_url, set scan_virustotal="):
+        continue
+    if _line.startswith('  {"action": "download_url",'):
+        _line = _line.replace('"scan_virustotal": false, ', "")
+    if "Hard safety floor:" in _line:
+        _line = _line.split("Hard safety floor:", 1)[0] + (
+            "Hard safety floor: NEVER propose credential-theft tools (mimikatz/SAM dumps), "
+            "reverse shells, disk formatting, or touching `.secrets.json`/`.ssh`."
+        )
+    _previous_v261_lines.append(_line)
+_PREVIOUS_DEFAULT_SYSTEM_INSTRUCTION_V261 = "\n".join(_previous_v261_lines)
+PREVIOUS_DEFAULT_SYSTEM_INSTRUCTIONS = (
+    *PREVIOUS_DEFAULT_SYSTEM_INSTRUCTIONS,
+    _PREVIOUS_DEFAULT_SYSTEM_INSTRUCTION_V261,
 )

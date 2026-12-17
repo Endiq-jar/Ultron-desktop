@@ -50,6 +50,7 @@ from .security import (
     evaluate_text_for_denial,
     evaluate_text_read,
 )
+from .startup_apps import disable_all_startup_apps
 
 
 @dataclass
@@ -111,18 +112,30 @@ def parse_command(raw_text: str) -> CommandPlan:
             executor=lambda confirmed, c=exact: run_allowlisted_command(c, confirmed=confirmed),
         )
 
-    # Startup requests should land on the dedicated Startup Apps page, even when the
-    # user mentions Task Manager. The page is the supported Windows UI; ULTRON does
-    # not silently toggle every startup entry because that can disable security/tools.
-    if re.search(r"\b(startup|start-up)\b", low) and re.search(
-        r"\b(open|go|show|manage|disable|turn\s+off)\b", low
-    ):
+    # Bulk disable requests get a high-impact approval card and then update the
+    # Windows StartupApproved states; ordinary navigation requests stay read-only.
+    mentions_startup = bool(re.search(r"\b(startup|start-up)\b", low))
+    requests_disable = bool(re.search(r"\b(disable|turn\s+off|deactivate)\b", low))
+    requests_all = bool(re.search(r"\b(all|every|everything|each)\b", low))
+    if mentions_startup and requests_disable and requests_all:
+        return CommandPlan(
+            raw_input=text,
+            intent="disable_all_startup_apps",
+            permission=PermissionLevel.CONFIRMATION_REQUIRED,
+            summary=(
+                "Disable all currently enabled Windows Startup Apps entries in Task Manager. "
+                "Windows security/antivirus entries are protected. Review the count and confirm; "
+                "some machine-wide items may require administrator rights."
+            ),
+            exact_command="Disable enabled Task Manager StartupApproved entries (with confirmation)",
+            executor=lambda confirmed: disable_all_startup_apps(confirmed=confirmed),
+        )
+    if mentions_startup and re.search(r"\b(open|go|show|manage|disable|turn\s+off)\b", low):
         return CommandPlan(
             raw_input=text,
             intent="open_startup_apps",
             permission=PermissionLevel.SAFE,
-            summary=("Open Windows Startup Apps settings. No apps will be disabled automatically; "
-                     "review entries and turn off only apps you recognize and do not need at sign-in."),
+            summary="Open Windows Startup Apps for review; no entries will be changed.",
             exact_command="ms-settings:startupapps",
             executor=lambda _confirmed: open_settings_page("startup"),
         )

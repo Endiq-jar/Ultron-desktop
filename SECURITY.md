@@ -18,6 +18,14 @@ This is not an operating-system sandbox. Do not register untrusted code as a tru
 
 Memory is local SQLite data and is searchable only after explicit approval. Users may delete a record or clear the store. Existing configuration, conversations, logs, credentials, and new database files belong to the local runtime data area and are excluded from Git. Back up the local `data/` directory before upgrades.
 
+## Download and command safeguards
+
+URL downloads require an explicit approval card, are limited to 100 MB, use HTTP(S), reject embedded URL credentials and local/private/reserved destinations (including redirects), and save under `CDATA-AGI/Downloads` for source checkouts. Frozen installs use ULTRON's persistent application-data `Downloads` directory. Downloaded files are never launched by the download action; users should not run files they do not trust. Downloaded content can still be malicious, and DNS/network protections are defense-in-depth rather than an OS sandbox.
+
+Consent-mode commands continue to require approval; hard-denied rules block credential theft, disabling endpoint protections, silent installation, remote-script execution, reverse shells, persistence/account tampering, and destructive disk operations. Bulk Startup Apps disabling is also confirmation-gated; it changes known Windows `StartupApproved` entries, leaves Windows security/antivirus entries enabled, and does not auto-elevate for machine-wide items. Review the reported results in Task Manager. Normal software installation is still a high-risk approved action, not a malware detector. The app cannot guarantee prevention of all malicious commands or protect against actions the user runs independently.
+
+VirusTotal scanning is off by default. It runs only when explicitly requested in the download action; the action card warns that a file copy is uploaded to VirusTotal. Set `VIRUSTOTAL_API_KEY` in the environment to enable the API. The standard upload endpoint is limited to 32 MB here; missing credentials, rate limits, or API errors leave the downloaded file saved but clearly marked unscanned. A clean VirusTotal result is not proof of safety, and submitted files may be shared with VirusTotal's security community.
+
 ## Reporting and known limitations
 
 Do not place keys, tokens, conversation histories, database files, or personal logs in source control. Provider/model identifiers and service availability require live verification; no connectivity or compatibility is implied by configuration values. This milestone has not completed a full third-party dependency/security audit or Windows sandbox review.

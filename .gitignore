@@ -12,6 +12,7 @@ venv/
 
 # Local runtime state (never commit user configuration, credentials, or history)
 data/
+CDATA-AGI/Downloads/
 CDATA-AGI/*.sqlite
 CDATA-AGI/*.sqlite3
 CDATA-AGI/*.db
