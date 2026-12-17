@@ -10,7 +10,11 @@ import requests
 from ultron.arena_client import ArenaClient
 from ultron.config import ConfigManager, UltronConfig
 from ultron.credentials import CredentialStore
-from ultron.exceptions import AuthenticationError, SecurityRefusalError
+from ultron.exceptions import (
+    AuthenticationError,
+    ProviderTimeoutError,
+    SecurityRefusalError,
+)
 
 
 def _response(status: int, body: dict) -> requests.Response:
@@ -42,6 +46,51 @@ def test_chat_advances_to_next_account_model_if_unavailable() -> None:
     assert result.model == "second"
     assert "second" in result.fallback_note
     assert [call.kwargs["json"]["model"] for call in session.post.call_args_list] == ["first", "second"]
+
+
+def test_billing_error_on_one_model_advances_to_next_account_model() -> None:
+    session = MagicMock()
+    session.post.side_effect = [
+        _response(402, {"error": {"message": "model billing unavailable"}}),
+        _response(200, {"choices": [{"message": {"content": "backup ready"}}]}),
+    ]
+    client = ArenaClient(session=session)
+
+    result = client.generate_chat(
+        api_key="secret-key", model="paid-model", fallback_models=["backup-model"],
+        messages=[{"role": "user", "content": "Hi"}],
+    )
+
+    assert result.text == "backup ready"
+    assert result.model == "backup-model"
+    assert [call.kwargs["json"]["model"] for call in session.post.call_args_list] == [
+        "paid-model", "backup-model"
+    ]
+
+
+def test_partial_stream_error_does_not_mix_the_next_model_response() -> None:
+    streamed: list[str] = []
+    response = _response(200, {})
+
+    def lines(decode_unicode=False):
+        assert decode_unicode is True
+        yield 'data: {"choices":[{"delta":{"content":"partial"}}]}'
+        raise requests.Timeout("stream ended")
+
+    response.iter_lines = lines
+    session = MagicMock()
+    session.post.return_value = response
+    client = ArenaClient(session=session)
+
+    with pytest.raises(ProviderTimeoutError, match="timed out"):
+        client.generate_chat(
+            api_key="secret-key", model="primary", fallback_models=["backup"],
+            messages=[{"role": "user", "content": "Hi"}], stream=True,
+            on_chunk=streamed.append,
+        )
+
+    assert streamed == ["partial"]
+    session.post.assert_called_once()
 
 
 def test_auth_failure_does_not_leak_or_retry_api_key() -> None:

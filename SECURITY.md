@@ -14,6 +14,10 @@ Package manifests are data. The package manager does not import a manifest entry
 
 This is not an operating-system sandbox. Do not register untrusted code as a trusted handler. An actual isolated runtime for user-generated packages is future work.
 
+## Cloud provider routing and data
+
+Hybrid mode tries Gemini, then Groq, OpenRouter, and Arena.ai, and walks each configured provider's discovered account models before proceeding; optional Ollama is last. A prompt may be sent to multiple cloud providers when earlier providers/models fail, so enable only providers you trust and review their pricing, retention, and account limits. Paid model calls may incur charges. Selecting hybrid mode does not make these cloud requests local or private.
+
 ## Memory, screen access, and local data
 
 Memory is local SQLite data and is searchable only after explicit approval. Users may delete a record or clear the store. Screenshot capture and OCR require a separate approval each time; OCR uses the screen image in memory and does not save it. Clipboard reads are Windows-only, confirmation-gated, bounded, and redact token-like secrets.

@@ -9,7 +9,7 @@ ULTRONLLM is a Windows desktop AI assistant built with Python and Tkinter. It co
 ## Highlights
 
 - **Compact desktop UI:** Home, Chat, PC Status, Applications, File Search, Command Center, AI Providers, Settings, Memory Center, and About. Chat history is collapsible; less-used screens are constructed when opened.
-- **Hybrid provider fallback:** Arena.ai → Gemini → Groq → OpenRouter, trying account-available models before moving to the next provider. Local Ollama can be used after cloud providers fail.
+- **Hybrid provider fallback:** Gemini → Groq → OpenRouter → Arena.ai, trying account-available models before moving to the next provider. Local Ollama can be used after cloud providers fail.
 - **Intent-triggered web research:** On explicit requests for current information, news, images/videos, fact checks, sources, documentation, or URL summaries, ULTRON queries public search engines and adds bounded source excerpts to the provider prompt. Deep-research and fact-check requests also attempt to read a small number of result pages. An optional, approval-gated isolated browser can render public DOM text and follow a visible link. Page content is treated as untrusted; source links are included for attribution.
 - **Bounded reasoning and memory:** Complex requests receive planning and self-review guidance without exposing private chain-of-thought. When asked about remembered context, ULTRON searches only user-approved local notes.
 - **Local inference:** Select an installed Ollama model for local chat.

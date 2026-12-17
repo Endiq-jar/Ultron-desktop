@@ -12,6 +12,7 @@ from ultron.brain import (
     BADGE_GEMINI,
     BADGE_HYBRID_FALLBACK,
     BADGE_OLLAMA,
+    BrainResponse,
     UltronBrain,
     trim_messages_for_context,
 )
@@ -38,24 +39,47 @@ def _build_brain(tmp_path: Path, cfg: UltronConfig, gemini_key: str = "") -> tup
     return brain, gem, oll
 
 
-def test_hybrid_tries_arena_before_gemini_and_fails_over(tmp_path: Path) -> None:
-    cfg = UltronConfig(ai_mode=AI_MODE_HYBRID)
-    brain, gem, _ollama = _build_brain(tmp_path, cfg, gemini_key="AIzaSyHYBRIDKEY1234567890abcdefghijkl")
-    brain.config_manager.set_arena_api_key("arena-secret-test-key")
-    arena = MagicMock()
-    arena.get_cached_models.return_value = ["arena-primary", "arena-backup"]
-    arena.generate_chat.side_effect = ProviderConnectionError("Arena offline", provider="arena")
-    brain.arena = arena
-    gem.generate_chat.return_value = GeminiResponse(text="Gemini fallback", model="gemini-4-hydrogen")
+def test_hybrid_routes_cloud_providers_in_requested_order(tmp_path: Path) -> None:
+    cfg = UltronConfig(ai_mode=AI_MODE_HYBRID, local_ai_enabled=False)
+    brain, _gem, _ollama = _build_brain(
+        tmp_path, cfg, gemini_key="AIzaSyHYBRIDKEY1234567890abcdefghijkl"
+    )
+    brain.config_manager.save(
+        brain.config_manager.config,
+        new_groq_api_key="groq-test-key",
+        new_openrouter_api_key="openrouter-test-key",
+        new_arena_api_key="arena-test-key",
+    )
+
+    order: list[str] = []
+
+    def fail(provider: str):
+        def call(*_args, **_kwargs):
+            order.append(provider)
+            raise ProviderConnectionError("offline", provider=provider.lower())
+        return call
+
+    def arena_last(*_args, **kwargs):
+        order.append("Arena.ai")
+        return BrainResponse(
+            text="last cloud fallback", provider="arena",
+            provider_badge=BADGE_HYBRID_FALLBACK, model="arena-model",
+            fallback_used=bool(kwargs.get("fallback_reason")),
+            fallback_reason=kwargs.get("fallback_reason", ""),
+        )
+
+    brain._call_gemini = MagicMock(side_effect=fail("Gemini"))
+    brain._call_groq = MagicMock(side_effect=fail("Groq"))
+    brain._call_openrouter = MagicMock(side_effect=fail("OpenRouter"))
+    brain._call_arena = MagicMock(side_effect=arena_last)
 
     response = brain.ask([{"role": "user", "content": "hello"}])
 
-    assert response.text == "Gemini fallback"
-    assert response.provider == "gemini"
+    assert order == ["Gemini", "Groq", "OpenRouter", "Arena.ai"]
+    assert response.text == "last cloud fallback"
+    assert response.provider == "arena"
     assert response.fallback_used is True
-    arena.generate_chat.assert_called_once()
-    assert arena.generate_chat.call_args.kwargs["model"] == "arena-primary"
-    gem.generate_chat.assert_called_once()
+    brain.close()
 
 
 def test_explicit_research_request_automatically_adds_web_context(tmp_path: Path) -> None:

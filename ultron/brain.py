@@ -8,7 +8,7 @@ Mode behavior:
 - ``gemini``: Uses available Gemini account models.
 - ``openrouter``: Uses available OpenRouter account models.
 - ``ollama``: Uses Ollama Local only.
-- ``hybrid``: Tries Arena.ai → Gemini → Groq → OpenRouter → optional Ollama.
+- ``hybrid``: Tries Gemini → Groq → OpenRouter → Arena.ai → optional Ollama.
 
 Strict non-fallback rules:
 - NEVER falls back after ``UserCancelledError`` (user clicked Stop/Cancel).
@@ -450,10 +450,14 @@ class UltronBrain:
             auto_route=cfg.auto_route_models,
             messages=messages,
         )
-        if cfg.auto_route_models:
+        # Honor an explicitly configured account model—even if it is paid—then let
+        # GeminiClient walk every other discovered account model before provider failover.
+        if cfg.gemini_model in cached:
+            chosen_model = cfg.gemini_model
+        elif cfg.auto_route_models:
             chosen_model = sel.model if sel.model in cached else (cached[0] if cached else sel.model)
         else:
-            chosen_model = cfg.gemini_model if cfg.gemini_model in cached else (cached[0] if cached else cfg.gemini_model)
+            chosen_model = cached[0] if cached else cfg.gemini_model
         if sel.note and on_provider_notice is not None:
             on_provider_notice(sel.note)
 
@@ -659,7 +663,7 @@ class UltronBrain:
         cancel_event: threading.Event | None,
         attachments: list[object] | None = None,
     ) -> BrainResponse:
-        """Try Arena.ai → Gemini → Groq → OpenRouter account models → local Ollama."""
+        """Try Gemini → Groq → OpenRouter → Arena.ai account models → optional local Ollama."""
         errors: list[tuple[str, str]] = []
         streamed_any = False
 
@@ -669,24 +673,7 @@ class UltronBrain:
             if on_chunk is not None:
                 on_chunk(chunk)
 
-        # 1. Arena.ai: all account-enabled models, in discovered order.
-        if self.config_manager.get_arena_api_key():
-            try:
-                return self._call_arena(cfg, messages, task_category=task_category,
-                    on_chunk=_tracked_chunk if on_chunk is not None else None,
-                    on_provider_notice=on_provider_notice, cancel_event=cancel_event, attachments=attachments)
-            except (UserCancelledError, SecurityRefusalError):
-                raise
-            except ProviderError as exc:
-                if not exc.recoverable:
-                    raise
-                msg = redact_secrets(str(exc))
-                errors.append(("Arena.ai", msg))
-                logger.warning("Hybrid mode: Arena.ai failed (%s).", msg)
-                if streamed_any:
-                    raise ProviderError(f"Arena.ai stream interrupted after partial output ({msg}).", provider="arena") from exc
-
-        # 2. Gemini account models
+        # 1. Gemini account models
         if cfg.online_ai_enabled:
             try:
                 return self._call_gemini(
@@ -719,12 +706,12 @@ class UltronBrain:
         if cancel_event and cancel_event.is_set():
             raise UserCancelledError()
 
-        # 3. Groq (enumerate active chat models on the account and try them in order)
+        # 2. Groq (enumerate active chat models on the account and try them in order)
         has_groq_key = bool(self.config_manager.get_groq_api_key())
         if cfg.groq_enabled and has_groq_key:
             prior_reason = "; ".join(f"{provider}: {message}" for provider, message in errors)
             if on_provider_notice is not None:
-                on_provider_notice(f"{errors[-1][0]} unavailable; switching to Gemini/Groq fallback...")
+                on_provider_notice(f"{errors[-1][0]} unavailable; switching to Groq account models...")
             try:
                 return self._call_groq(
                     cfg,
@@ -758,7 +745,7 @@ class UltronBrain:
         if cancel_event and cancel_event.is_set():
             raise UserCancelledError()
 
-        # 4. OpenRouter (all account-accessible models; may incur charges)
+        # 3. OpenRouter (all account-accessible models; may incur charges)
         has_or_key = bool(self.config_manager.get_openrouter_api_key())
         if cfg.openrouter_enabled and has_or_key:
             prior_reason = "; ".join(f"{p}: {m}" for p, m in errors)
@@ -797,7 +784,28 @@ class UltronBrain:
         if cancel_event and cancel_event.is_set():
             raise UserCancelledError()
 
-        # 4. Local Ollama fallback
+        # 4. Arena.ai (last cloud provider): all account-enabled models, in discovered order.
+        if self.config_manager.get_arena_api_key():
+            prior_reason = "; ".join(f"{provider}: {message}" for provider, message in errors)
+            if on_provider_notice is not None:
+                on_provider_notice(f"Switching to Arena.ai models ({errors[-1][0]} unavailable)...")
+            try:
+                return self._call_arena(cfg, messages, task_category=task_category,
+                    on_chunk=_tracked_chunk if on_chunk is not None else None,
+                    on_provider_notice=on_provider_notice, cancel_event=cancel_event,
+                    fallback_reason=prior_reason, attachments=attachments)
+            except (UserCancelledError, SecurityRefusalError):
+                raise
+            except ProviderError as exc:
+                if not exc.recoverable:
+                    raise
+                msg = redact_secrets(str(exc))
+                errors.append(("Arena.ai", msg))
+                logger.warning("Hybrid mode: Arena.ai failed (%s).", msg)
+                if streamed_any:
+                    raise ProviderError(f"Arena.ai stream interrupted after partial output ({msg}).", provider="arena") from exc
+
+        # 5. Local Ollama fallback
         last_reason = "; ".join(f"{p}: {m}" for p, m in errors)
         if on_provider_notice is not None and errors:
             on_provider_notice(f"{errors[-1][0]} unavailable ({errors[-1][1]}). Switching to local Ollama...")

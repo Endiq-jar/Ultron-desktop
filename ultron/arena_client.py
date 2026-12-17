@@ -107,6 +107,7 @@ class ArenaClient:
             if index and on_notice:
                 on_notice(f"Arena.ai model unavailable; trying {candidate}…")
             payload = {"model": candidate, "messages": payload_messages, "temperature": max(0.0, min(2.0, float(temperature))), "stream": bool(stream and on_chunk)}
+            candidate_streamed = False
             try:
                 response = self._session.post(f"{self.base_url}/chat/completions", headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, json=payload, timeout=(8, timeout), stream=bool(stream and on_chunk))
                 self._raise(response)
@@ -132,6 +133,7 @@ class ArenaClient:
                             continue
                         if text:
                             text_parts.append(text)
+                            candidate_streamed = True
                             on_chunk(text)
                     result = "".join(text_parts)
                 else:
@@ -148,13 +150,19 @@ class ArenaClient:
             except (UserCancelledError, SecurityRefusalError, AuthenticationError):
                 raise
             except requests.Timeout as exc:
-                last_error = ProviderTimeoutError("Arena.ai request timed out.", provider="arena")
-                last_error.__cause__ = exc
+                error = ProviderTimeoutError("Arena.ai request timed out.", provider="arena")
+                error.__cause__ = exc
+                if candidate_streamed:
+                    raise error from exc
+                last_error = error
             except requests.RequestException as exc:
-                last_error = ProviderConnectionError("Could not connect to Arena.ai.", provider="arena")
-                last_error.__cause__ = exc
+                error = ProviderConnectionError("Could not connect to Arena.ai.", provider="arena")
+                error.__cause__ = exc
+                if candidate_streamed:
+                    raise error from exc
+                last_error = error
             except ProviderError as exc:
-                if not exc.recoverable:
+                if candidate_streamed or not exc.recoverable:
                     raise
                 last_error = exc
         assert last_error is not None
@@ -177,4 +185,9 @@ class ArenaClient:
             raise RateLimitError(f"Arena.ai rate limit/quota reached ({message}).", provider="arena", status_code=code)
         if code == 404:
             raise ModelUnavailableError(f"Arena.ai model unavailable ({message}).", provider="arena", status_code=code)
-        raise ProviderError(f"Arena.ai API error ({message}).", provider="arena", status_code=code, recoverable=code >= 500 or code in (408, 409))
+        raise ProviderError(
+            f"Arena.ai API error ({message}).",
+            provider="arena",
+            status_code=code,
+            recoverable=code in (402, 408, 409) or code >= 500,
+        )

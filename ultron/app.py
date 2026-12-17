@@ -757,7 +757,7 @@ class UltronApp:
             f" | OpenRouter: {'Ready' if or_ready else 'No Key'}"
         )
         mode_desc = {
-            AI_MODE_HYBRID: f"Arena.ai → Gemini → Groq → OpenRouter models → optional Ollama Local.{provider_hint}",
+            AI_MODE_HYBRID: f"Gemini → Groq → OpenRouter → Arena.ai models → optional Ollama Local.{provider_hint}",
             AI_MODE_GEMINI: "Gemini account models routed by task; model pricing depends on your account.",
             AI_MODE_OPENROUTER: "OpenRouter account models routed by task; paid models may incur charges.",
             AI_MODE_OLLAMA: "Processes everything privately on your local Ollama instance.",
@@ -2825,7 +2825,7 @@ class UltronApp:
         tk.Label(cmp_card, text="GEMINI  VS  GROQ  VS  OPENROUTER FREE  VS  OLLAMA LOCAL  VS  HYBRID", bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"]).pack(anchor="w", pady=(0, 10))
         rows = [
             ("Internet Required", "Gemini: Yes  |  Ollama: No (100% offline)  |  Hybrid: Falls back offline automatically"),
-            ("Data Privacy", "Cloud fallback sends prompts to Arena.ai, Gemini, Groq, then OpenRouter; paid models may incur charges. Ollama keeps inference local when reached."),
+            ("Data Privacy", "Cloud fallback sends prompts to Gemini, Groq, OpenRouter, then Arena.ai; paid models may incur charges. Ollama keeps inference local when reached."),
             ("Hardware Load", "Gemini: Minimal local RAM/CPU  |  Ollama: Uses PC RAM / GPU  |  Hybrid: Fast cloud with local safety net"),
             ("Cost", "Gemini: Free tier & paid tiers  |  Ollama: Free & local  |  Hybrid: Best of both"),
         ]
@@ -3057,7 +3057,7 @@ class UltronApp:
         self._entry_arena_key.bind("<Return>", lambda _e: self._save_arena_key_clicked())
         make_button(arena_key_row, "Save Key", self._save_arena_key_clicked, variant="primary", padx=12, pady=5).pack(side=tk.LEFT, padx=(0, 6))
         make_button(arena_key_row, "Clear Key", self._clear_arena_key_clicked, variant="danger", padx=10, pady=5).pack(side=tk.LEFT)
-        tk.Label(arena_card, text="Hybrid order: Arena.ai account models → Gemini → Groq → OpenRouter → optional local Ollama. Paid models may incur provider charges; check each account's pricing.", bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"], wraplength=760, justify="left").pack(anchor="w")
+        tk.Label(arena_card, text="Hybrid order: Gemini account models → Groq account models → OpenRouter account models → Arena.ai account models → optional local Ollama. Paid models may incur provider charges; check each account's pricing.", bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"], wraplength=760, justify="left").pack(anchor="w")
 
         # Gemini Settings Card
         gem_card = make_card(body)
@@ -3140,7 +3140,7 @@ class UltronApp:
         ).pack(side=tk.LEFT)
         tk.Label(
             groq_card,
-            text="Hybrid order: Arena.ai → Gemini → Groq → OpenRouter account models → optional Ollama. Paid models may incur charges; check provider pricing and account limits.",
+            text="Hybrid order: Gemini account models → Groq account models → OpenRouter account models → Arena.ai account models → optional Ollama. Paid models may incur charges; check provider pricing and account limits.",
             bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"],
             wraplength=760, justify="left",
         ).pack(anchor="w", pady=(0, 8))

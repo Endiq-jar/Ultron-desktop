@@ -33,7 +33,7 @@ from .task_router import is_free_openrouter_pricing
 
 logger = get_logger("openrouter_client")
 
-_RETRYABLE_STATUS_CODES = frozenset({404, 429, 500, 502, 503, 504})
+_RETRYABLE_STATUS_CODES = frozenset({402, 404, 408, 429, 500, 502, 503, 504})
 
 
 @dataclass
@@ -147,6 +147,7 @@ class OpenRouterClient:
         self.base_url = base_url.rstrip("/")
         self._session = requests.Session()
         self._cached_catalog: list[dict[str, Any]] = []
+        self._catalog_complete = False
         self._cache_lock = threading.Lock()
 
     def close(self) -> None:
@@ -167,8 +168,9 @@ class OpenRouterClient:
         }
 
     def get_cached_catalog(self) -> list[dict[str, Any]]:
+        """Return the full account catalog only after a non-free-only fetch."""
         with self._cache_lock:
-            return list(self._cached_catalog)
+            return list(self._cached_catalog) if self._catalog_complete else []
 
     def list_free_models(self, api_key: str = "", *, timeout: int = 20) -> list[OpenRouterModelInfo]:
         """Fetch live OpenRouter catalog of free models (for the legacy Settings picker)."""
@@ -210,11 +212,10 @@ class OpenRouterClient:
 
         raw_list = data.get("data") or []
         free_models: list[OpenRouterModelInfo] = []
-        raw_free: list[dict[str, Any]] = []
+        raw_selected: list[dict[str, Any]] = []
+        raw_account_catalog = [entry for entry in raw_list if isinstance(entry, dict)]
 
-        for entry in raw_list:
-            if not isinstance(entry, dict):
-                continue
+        for entry in raw_account_catalog:
             if free_only and not is_free_openrouter_pricing(entry):
                 continue
             mid = str(entry.get("id", "")).strip()
@@ -224,7 +225,7 @@ class OpenRouterClient:
             in_mods = tuple(str(x).lower() for x in (arch.get("input_modalities") or ["text"]))
             out_mods = tuple(str(x).lower() for x in (arch.get("output_modalities") or ["text"]))
             params = {str(x).lower() for x in (entry.get("supported_parameters") or [])}
-            raw_free.append(entry)
+            raw_selected.append(entry)
             free_models.append(
                 OpenRouterModelInfo(
                     id=mid,
@@ -242,8 +243,10 @@ class OpenRouterClient:
         if not any(m.id == "openrouter/free" for m in free_models):
             free_models.insert(0, OpenRouterModelInfo(id="openrouter/free", name="OpenRouter Free Models Router"))
 
-        with self._cache_lock:
-            self._cached_catalog = raw_free
+        if not free_only:
+            with self._cache_lock:
+                self._cached_catalog = raw_selected
+                self._catalog_complete = True
 
         logger.info("Loaded %d OpenRouter %s model(s).", len(free_models), "free" if free_only else "account")
         return free_models
@@ -360,6 +363,14 @@ class OpenRouterClient:
                 if retry_delay_s > 0:
                     time.sleep(min(retry_delay_s, 1.5))
 
+            candidate_streamed = False
+
+            def _candidate_chunk(chunk: str) -> None:
+                nonlocal candidate_streamed
+                candidate_streamed = True
+                if on_chunk is not None:
+                    on_chunk(chunk)
+
             payload: dict[str, Any] = {
                 "model": model_id,
                 "messages": api_messages,
@@ -374,7 +385,7 @@ class OpenRouterClient:
                         requested_model=model_id,
                         payload=payload,
                         timeout=timeout,
-                        on_chunk=on_chunk,
+                        on_chunk=_candidate_chunk,
                         cancel_event=cancel_event,
                     )
                 else:
@@ -386,13 +397,18 @@ class OpenRouterClient:
                         cancel_event=cancel_event,
                     )
                 if idx > 0:
-                    res.fallback_note = f"Switched from '{primary_model}' to free backup '{res.model}'."
+                    res.fallback_note = f"Switched from '{primary_model}' to account model '{res.model}'."
                 return res
             except (UserCancelledError, SecurityRefusalError, AuthenticationError):
                 raise
             except ProviderError as exc:
                 last_err = exc
-                if exc.status_code in _RETRYABLE_STATUS_CODES and idx + 1 < len(candidates):
+                if (
+                    not candidate_streamed
+                    and exc.recoverable
+                    and (exc.status_code is None or exc.status_code in _RETRYABLE_STATUS_CODES)
+                    and idx + 1 < len(candidates)
+                ):
                     logger.warning(
                         "OpenRouter model '%s' failed (HTTP %s); trying next available model.",
                         model_id,

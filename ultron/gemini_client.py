@@ -33,7 +33,7 @@ logger = get_logger("gemini_client")
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 _BLOCK_FINISH_REASONS = frozenset({"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION"})
-# Ordered fallback Gemini models tried only when the selected model hits HTTP 503/5xx overload
+# Last-resort known Gemini models when live account discovery is unavailable.
 GEMINI_OVERLOAD_FALLBACK_MODELS: tuple[str, ...] = (
     "gemini-3.8-flash",
     "gemini-3.6-flash",
@@ -210,6 +210,7 @@ class GeminiClient:
         self._session = requests.Session()
         self._cached_free_models: list[str] = []
         self._cached_models: list[str] = []
+        self._all_models_loaded = False
         self._cache_lock = threading.Lock()
 
     def close(self) -> None:
@@ -275,8 +276,9 @@ class GeminiClient:
             return list(self._cached_free_models)
 
     def get_cached_models(self) -> list[str]:
+        """Return the complete account model catalog, never a free-only picker list."""
         with self._cache_lock:
-            return list(self._cached_models)
+            return list(self._cached_models) if self._all_models_loaded else []
 
     def list_models(self, api_key: str, *, timeout: int = 20, free_only: bool = True) -> list[str]:
         """Fetch Gemini model IDs supporting ``generateContent`` (free-tier only by default)."""
@@ -327,13 +329,13 @@ class GeminiClient:
                 continue
             models.append(name)
         result = sorted(set(models))
-        if result:
-            with self._cache_lock:
+        with self._cache_lock:
+            if free_only:
+                self._cached_free_models = result
+            else:
                 self._cached_models = result
-                if free_only:
-                    self._cached_free_models = result
-                else:
-                    self._cached_free_models = [name for name in result if is_free_gemini_model(name)]
+                self._cached_free_models = [name for name in result if is_free_gemini_model(name)]
+                self._all_models_loaded = True
         return result
 
     def generate_chat(
@@ -356,10 +358,10 @@ class GeminiClient:
     ) -> GeminiResponse:
         """Send a multi-turn conversation to Gemini ``generateContent`` (or SSE stream).
 
-        On transient server overload (HTTP 500/502/503/504), retries the selected model
-        once briefly and, if ``auto_fallback_models`` is enabled, tries healthy alternate
-        Gemini models (e.g., ``gemini-3.8-flash``, ``gemini-3.1-flash-lite``) before failing.
-        Never retries or switches models on user cancellation, safety blocks, or auth errors.
+        Retries recoverable model failures and walks every discovered account model
+        (including paid models) before returning a provider failure. Account billing/quota
+        applies. Cancellation, safety refusals, and authentication failures never switch
+        models inside this provider; hybrid routing may still try the next provider.
         """
         import time
 
@@ -416,6 +418,14 @@ class GeminiClient:
                     f"Gemini '{primary_model}' is experiencing high demand. Trying '{candidate_model}'..."
                 )
 
+            candidate_streamed = False
+
+            def _candidate_chunk(chunk: str) -> None:
+                nonlocal candidate_streamed
+                candidate_streamed = True
+                if on_chunk is not None:
+                    on_chunk(chunk)
+
             payload = self._build_payload(
                 messages,
                 model=candidate_model,
@@ -431,7 +441,7 @@ class GeminiClient:
                         model_id=candidate_model,
                         payload=payload,
                         timeout=timeout,
-                        on_chunk=on_chunk,
+                        on_chunk=_candidate_chunk,
                         cancel_event=cancel_event,
                     )
                 else:
@@ -456,6 +466,8 @@ class GeminiClient:
                 # Network down / timeout: don't burn time looping through backup models
                 raise
             except ModelUnavailableError as exc:
+                if candidate_streamed:
+                    raise
                 # If a *backup* model happens to be unavailable for this account, continue trying next backup
                 if idx + 1 < len(attempts):
                     if candidate_model == primary_model and attempts[idx + 1] == (primary_model, True):
@@ -465,8 +477,13 @@ class GeminiClient:
                     continue
                 raise
             except ProviderError as exc:
-                # Only retry/failover on transient server overload (500/502/503/504)
-                if exc.status_code in _TRANSIENT_OVERLOAD_CODES and idx + 1 < len(attempts):
+                # Recover model-specific errors without an HTTP status too (e.g. empty content),
+                # but never switch after streaming partial output to avoid mixing answers.
+                if candidate_streamed:
+                    raise
+                if exc.recoverable and (
+                    exc.status_code is None or exc.status_code in _TRANSIENT_OVERLOAD_CODES
+                ) and idx + 1 < len(attempts):
                     last_err = exc
                     logger.warning(
                         "Gemini '%s' returned HTTP %s; attempting recovery.",

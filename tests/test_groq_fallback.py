@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import pytest
 import requests
 
 from ultron.brain import BADGE_HYBRID_FALLBACK, BrainResponse, UltronBrain
@@ -14,6 +15,7 @@ from ultron.credentials import CredentialStore
 from ultron.exceptions import ModelUnavailableError, ProviderError
 from ultron.gemini_client import GeminiClient, GeminiResponse
 from ultron.groq_client import GroqClient, GroqResponse
+from ultron.openrouter_client import OpenRouterClient, OpenRouterResponse
 from ultron.task_router import TASK_TEXT, select_free_openrouter_models
 
 
@@ -176,6 +178,20 @@ def test_groq_http_error_does_not_leak_key() -> None:
         client.close()
 
 
+def test_gemini_full_catalog_cache_is_not_limited_to_free_models() -> None:
+    client = GeminiClient()
+    client._session.get = MagicMock(return_value=FakeResponse(200, {"models": [
+        {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
+        {"name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["generateContent"]},
+        {"name": "models/gemini-embed", "supportedGenerationMethods": ["embedContent"]},
+    ]}))
+
+    assert client.list_models("test-secret", free_only=False) == ["gemini-2.5-flash", "gemini-2.5-pro"]
+    assert client.get_cached_models() == ["gemini-2.5-flash", "gemini-2.5-pro"]
+    assert client.get_cached_free_models() == ["gemini-2.5-flash"]
+    client.close()
+
+
 def test_gemini_tries_discovered_models_after_primary_is_unavailable() -> None:
     client = GeminiClient()
     client._unary_generate = MagicMock(
@@ -195,6 +211,91 @@ def test_gemini_tries_discovered_models_after_primary_is_unavailable() -> None:
     assert [
         call.kwargs["model_id"] for call in client._unary_generate.call_args_list
     ] == ["gemini-2.5-flash", "gemini-3.8-flash"]
+    client.close()
+
+
+def test_gemini_does_not_mix_partial_stream_before_model_fallback() -> None:
+    client = GeminiClient()
+    streamed: list[str] = []
+
+    def partial_then_error(**kwargs):
+        kwargs["on_chunk"]("partial")
+        raise ProviderError("stream interrupted", provider="gemini", status_code=503)
+
+    client._stream_generate = MagicMock(side_effect=partial_then_error)
+    try:
+        with pytest.raises(ProviderError, match="stream interrupted"):
+            client.generate_chat(
+                api_key="test-secret", model="primary", fallback_models=["backup"],
+                messages=[{"role": "user", "content": "hello"}], stream=True,
+                on_chunk=streamed.append, retry_delay_s=0,
+            )
+        assert streamed == ["partial"]
+        client._stream_generate.assert_called_once()
+    finally:
+        client.close()
+
+
+def test_openrouter_does_not_mix_partial_stream_before_model_fallback() -> None:
+    client = OpenRouterClient()
+    streamed: list[str] = []
+
+    def partial_then_error(**kwargs):
+        kwargs["on_chunk"]("partial")
+        raise ProviderError("stream interrupted", provider="openrouter", status_code=503)
+
+    client._stream_chat = MagicMock(side_effect=partial_then_error)
+    try:
+        with pytest.raises(ProviderError, match="stream interrupted"):
+            client.generate_chat(
+                api_key="test-secret", model="primary", fallback_models=["backup"],
+                messages=[{"role": "user", "content": "hello"}], stream=True,
+                on_chunk=streamed.append, retry_delay_s=0,
+            )
+        assert streamed == ["partial"]
+        client._stream_chat.assert_called_once()
+    finally:
+        client.close()
+
+
+def test_openrouter_free_picker_does_not_mark_account_catalog_complete() -> None:
+    client = OpenRouterClient()
+    model_response = FakeResponse(200, {"data": [
+        {"id": "provider/free:free", "pricing": {"prompt": "0", "completion": "0"}},
+        {"id": "provider/paid", "pricing": {"prompt": "0.01", "completion": "0.02"}},
+    ]})
+    client._session.get = MagicMock(return_value=model_response)
+
+    client.list_free_models("test-secret")
+    assert client.get_cached_catalog() == []
+
+    client.list_models("test-secret")
+    assert {entry["id"] for entry in client.get_cached_catalog()} == {
+        "provider/free:free", "provider/paid"
+    }
+    client.close()
+
+
+def test_openrouter_tries_next_account_model_after_billing_ineligible_primary() -> None:
+    client = OpenRouterClient()
+    client._unary_chat = MagicMock(side_effect=[
+        ProviderError("model requires unavailable credits", provider="openrouter", status_code=402, recoverable=True),
+        OpenRouterResponse(text="Backup reply", model="account/model-backup"),
+    ])
+
+    result = client.generate_chat(
+        api_key="test-secret",
+        model="account/model-primary",
+        fallback_models=["account/model-backup"],
+        messages=[{"role": "user", "content": "hello"}],
+        retry_delay_s=0,
+    )
+
+    assert result.model == "account/model-backup"
+    assert "account model" in result.fallback_note
+    assert [call.kwargs["requested_model"] for call in client._unary_chat.call_args_list] == [
+        "account/model-primary", "account/model-backup"
+    ]
     client.close()
 
 
