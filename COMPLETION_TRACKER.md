@@ -51,7 +51,8 @@ This tracker records repository-backed work only. “Complete” means implement
 
 ## Latest validation
 
-- Latest full selected headless run: **201 passed** locally (includes routing, restored-image-reference, and hostile Office XML tests). Seven Tk/UI/legacy files remain excluded (listed below) because Tkinter is unavailable in this Linux sandbox or they are outside the selected suite.
+- Latest full selected headless run: **201 passed** locally (includes routing, restored-image-reference, bounded-image decode, and hostile Office XML tests). Seven Tk/UI/legacy files remain excluded (listed below) because Tkinter is unavailable in this Linux sandbox or they are outside the selected suite.
+- GitHub Actions run `50105131913` for commit `6bcc2eb`: quality/headless tests and Windows x86/x64 tests plus portable builds all passed. The run reported only the existing Node.js 20 action deprecation warning. Earlier Windows runs exposed a JSON-escaped backslash assertion in the new path-reference test; the assertion now compares parsed JSON values and passed on both Windows architectures.
 - `pip-audit -r requirements.txt -r requirements-optional.txt -r requirements-dev.txt`: **no known vulnerabilities** after raising the optional Pillow minimum to 13.0.0. Before the fix, the old Pillow range resolved to 12.3.0 and produced 42 advisories.
 - `bandit -r ultron -ll`: no issues identified after hardened OOXML parsing and documenting low-confidence `B604` false positives at consent-aware interpreter selector calls. The target XML/file-I/O audit is clean.
 - Earlier renderer validation: `pytest` **187 passed** in the broad headless-compatible selection locally (including 15 ZIP and 4 code-rendering tests).
