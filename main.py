@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ULTRON — Your Intelligent Windows Companion.
+"""ULTRONLLM — An extensible AI desktop intelligence system for Windows.
 
 Main entry point. Performs lightweight Python compatibility and dependency checks,
 enables high-DPI scaling on Windows 10/11, configures redacted logging, and launches
@@ -21,7 +21,7 @@ if str(ROOT_DIR) not in sys.path:
 def _check_python_version() -> None:
     if sys.version_info < (3, 11):
         print(
-            f"[ULTRON] Python 3.11+ is required (3.13+ recommended). "
+            f"[ULTRONLLM] Python 3.11+ is required (3.13+ recommended). "
             f"Detected Python {sys.version.split()[0]}.",
             file=sys.stderr,
         )
@@ -37,7 +37,7 @@ def _check_required_dependencies() -> None:
             missing.append(pkg)
     if missing:
         print(
-            "[ULTRON] Missing required dependencies: " + ", ".join(missing) + "\n"
+            "[ULTRONLLM] Missing required dependencies: " + ", ".join(missing) + "\n"
             "Run 'run.bat' on Windows or 'pip install -r requirements.txt' to install them.",
             file=sys.stderr,
         )
@@ -78,9 +78,26 @@ def _load_dotenv_if_present() -> None:
 
 def main() -> int:
     _check_python_version()
+    if sys.argv[1:2] in (["--notify-reminder"], ["--check-watch"]) and len(sys.argv) in (3, 5):
+        if len(sys.argv) == 5 and sys.argv[3] != "--data-dir":
+            return 2
+        try:
+            from ultron.productivity import (
+                deliver_scheduled_reminder,
+                deliver_scheduled_watch,
+            )
+
+            handler = deliver_scheduled_reminder if sys.argv[1] == "--notify-reminder" else deliver_scheduled_watch
+            return 0 if handler(sys.argv[2], data_dir=sys.argv[4] if len(sys.argv) == 5 else None) else 1
+        except Exception:
+            return 1
     _check_required_dependencies()
     _enable_windows_dpi_awareness()
     _load_dotenv_if_present()
+
+    from ultron.runtime import migrate_legacy_data
+
+    migrate_legacy_data()
 
     from ultron.logger import get_logger, setup_logging
 
@@ -92,10 +109,10 @@ def main() -> int:
 
         return launch_app()
     except KeyboardInterrupt:
-        logger.info("ULTRON interrupted by user.")
+        logger.info("ULTRONLLM interrupted by user.")
         return 0
     except Exception as exc:
-        logger.exception("Fatal error launching ULTRON.")
+        logger.exception("Fatal error launching ULTRONLLM.")
         try:
             import tkinter as tk
             from tkinter import messagebox
@@ -103,12 +120,12 @@ def main() -> int:
             tmp = tk.Tk()
             tmp.withdraw()
             messagebox.showerror(
-                "ULTRON Startup Error",
-                f"ULTRON failed to start:\n\n{exc}\n\nCheck data/logs/ultron.log for details.",
+                "ULTRONLLM Startup Error",
+                f"ULTRONLLM failed to start:\n\n{exc}\n\nCheck data/logs/ultron.log for details.",
             )
             tmp.destroy()
         except Exception:
-            print(f"[ULTRON] Fatal startup error: {exc}", file=sys.stderr)
+            print(f"[ULTRONLLM] Fatal startup error: {exc}", file=sys.stderr)
         return 1
 
 

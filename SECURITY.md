@@ -1,0 +1,35 @@
+# Security (current implementation)
+
+## Existing Windows controls
+
+Use the existing Python policy in `ultron.security` and the consent-aware execution paths. The three permission levels are `SAFE`, `CONFIRMATION_REQUIRED`, and `DENIED`. Denied operations remain unavailable; confirmation-required operations must show the user the action and await approval. A model response or package manifest is not authorization.
+
+## Agent boundaries
+
+Agents receive only explicitly listed tool names. `AgentContext.call_tool` checks tool registration, agent allowlisting, permission tier, confirmation callback, cancellation, and call budget on each call. The orchestrator never interprets arbitrary model text as code. Cancellation is cooperative and cannot preempt a blocking native handler; handlers should be short-running or implement their own timeout.
+
+## Package boundaries
+
+Package manifests are data. The package manager does not import a manifest entrypoint, execute generated source, or resolve arbitrary external dependencies. It dispatches only a handler explicitly registered by trusted application code. Activation resets on process restart. Permission requests cannot include `DENIED`; confirmation-required calls need a separate authorization callback.
+
+This is not an operating-system sandbox. Do not register untrusted code as a trusted handler. An actual isolated runtime for user-generated packages is future work.
+
+## Memory, screen access, and local data
+
+Memory is local SQLite data and is searchable only after explicit approval. Users may delete a record or clear the store. Screenshot capture and OCR require a separate approval each time; OCR uses the screen image in memory and does not save it. Clipboard reads are Windows-only, confirmation-gated, bounded, and redact token-like secrets.
+
+Reminders and public-page watches are stored in a local SQLite database with restrictive POSIX permissions where supported. Reminder creation, watch creation, and cancellation each require explicit approval. Watches only fetch public HTTP(S) text, reject credential-bearing URLs and local/private destinations, have a 15-minute minimum interval and active-watch cap, and do not execute page content. One-time reminders and approved public-page watches may create fixed-name Windows Task Scheduler entries with random local IDs. They invoke only ULTRON's reminder-display or bounded page-check mode, run interactively for the logged-in user, never execute user-authored shell text, and cancellation removes the associated task. Page checks revalidate public HTTP(S) destinations, read bounded text only, and show a local notice on detected content change. If task creation is unavailable, reminders and watches work only in-app.
+
+Optional Playwright rendering uses a fresh browser context without the user's profile, cookies, saved passwords, or permissions. It validates public HTTP(S) destinations for navigation and routed requests, blocks downloads and image/media/font resources, and supports inspection or following a visible link only. It does not fill forms or submit transactions. Rendered page text is untrusted. Existing configuration, conversations, logs, credentials, and new database files belong to the local runtime data area and are excluded from Git. Back up the local `data/` directory before upgrades.
+
+## Download and command safeguards
+
+URL downloads require an explicit approval card, are limited to 100 MB, use HTTP(S), reject embedded URL credentials and local/private/reserved destinations (including redirects), and save under `CDATA-AGI/Downloads` for source checkouts. Frozen installs use ULTRON's persistent application-data `Downloads` directory. Downloaded files are never launched by the download action; users should not run files they do not trust. Downloaded content can still be malicious, and DNS/network protections are defense-in-depth rather than an OS sandbox.
+
+Consent-mode commands continue to require approval; hard-denied rules block credential theft, disabling endpoint protections, silent installation, remote-script execution, reverse shells, persistence/account tampering, and destructive disk operations. Bulk Startup Apps disabling is also confirmation-gated; it changes known Windows `StartupApproved` entries, leaves Windows security/antivirus entries enabled, and does not auto-elevate for machine-wide items. Review the reported results in Task Manager. Normal software installation is still a high-risk approved action, not a malware detector. The app cannot guarantee prevention of all malicious commands or protect against actions the user runs independently.
+
+VirusTotal scanning is off by default. It runs only when explicitly requested in the download action; the action card warns that a file copy is uploaded to VirusTotal. Set `VIRUSTOTAL_API_KEY` in the environment to enable the API. The standard upload endpoint is limited to 32 MB here; missing credentials, rate limits, or API errors leave the downloaded file saved but clearly marked unscanned. A clean VirusTotal result is not proof of safety, and submitted files may be shared with VirusTotal's security community.
+
+## Reporting and known limitations
+
+Do not place keys, tokens, conversation histories, database files, or personal logs in source control. Provider/model identifiers and service availability require live verification; no connectivity or compatibility is implied by configuration values. This milestone has not completed a full third-party dependency/security audit or Windows sandbox review.

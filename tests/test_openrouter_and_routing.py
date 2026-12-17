@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import threading
 import tkinter as tk
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -13,7 +12,6 @@ import pytest
 from ultron import AI_MODE_HYBRID, AI_MODE_OPENROUTER, APP_VERSION
 from ultron.app import UltronApp
 from ultron.brain import (
-    BADGE_GEMINI,
     BADGE_HYBRID_FALLBACK,
     BADGE_OPENROUTER,
     UltronBrain,
@@ -27,7 +25,6 @@ from ultron.exceptions import (
     SecurityRefusalError,
     UserCancelledError,
 )
-from ultron.gemini_client import GeminiClient, GeminiResponse
 from ultron.logger import redact_secrets
 from ultron.ollama_client import OllamaResponse
 from ultron.openrouter_client import OpenRouterClient, OpenRouterResponse
@@ -174,7 +171,7 @@ def test_openrouter_client_list_free_failover_auth_and_utf8(monkeypatch: pytest.
     assert "openrouter/free" in ids
     assert "google/gemma-4-31b-it:free" in ids
 
-    # 2. Paid model passed to generate_chat is stripped; 429 fails over to openrouter/free
+    # 2. Paid model is allowed when explicitly configured, then model failover proceeds.
     requested: list[str] = []
 
     def fake_post(url, headers=None, json=None, timeout=None, stream=False):
@@ -189,12 +186,12 @@ def test_openrouter_client_list_free_failover_auth_and_utf8(monkeypatch: pytest.
     monkeypatch.setattr(client._session, "post", fake_post)
     res = client.generate_chat(
         api_key="sk-or-v1-testkey1234567890abcdef",
-        model="openai/gpt-5",  # paid — must be blocked!
+        model="openai/gpt-5",  # account-paid model is now permitted
         fallback_models=["google/gemma-4-31b-it:free", "openrouter/free"],
         messages=[{"role": "user", "content": "Hi"}],
         retry_delay_s=0.0,
     )
-    assert "openai/gpt-5" not in requested
+    assert requested[0] == "openai/gpt-5"
     assert res.model == "nvidia/nemotron-3-ultra-550b-a55b:free"
     assert res.fallback_note != ""
 
@@ -238,7 +235,7 @@ def test_openrouter_credentials_config_sanitization_and_redaction(tmp_path: Path
     cm = ConfigManager(tmp_path, credential_store=store)
     cfg = UltronConfig(openrouter_model="openai/gpt-5")  # paid model!
     cm.save(cfg, new_openrouter_api_key=secret)
-    assert cm.config.openrouter_model == "openrouter/free"  # sanitized to free-only!
+    assert cm.config.openrouter_model == "openai/gpt-5"  # all account models are supported
     assert cm.get_openrouter_api_key() == secret
     raw_cfg = (tmp_path / "config.json").read_text(encoding="utf-8")
     assert secret not in raw_cfg

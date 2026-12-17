@@ -8,8 +8,8 @@ Storage backend priority:
 3. Fallback: owner-only (``0600`` on POSIX) JSON secrets file in ``data/.secrets.json``
    (excluded from git via ``.gitignore``; never placed inside ``config.json``).
 
-Environment variable ``GEMINI_API_KEY`` is also honored as a read fallback when no key
-is explicitly saved in the credential store.
+Environment variables ``ARENA_API_KEY``, ``GEMINI_API_KEY``, ``GROQ_API_KEY``, and ``OPENROUTER_API_KEY``
+are honored as read fallbacks when no key is explicitly saved in the credential store.
 """
 
 from __future__ import annotations
@@ -23,7 +23,11 @@ from pathlib import Path
 
 from . import DATA_DIR
 from .exceptions import CredentialError
-from .logger import get_logger, register_secret_for_redaction, unregister_secret_for_redaction
+from .logger import (
+    get_logger,
+    register_secret_for_redaction,
+    unregister_secret_for_redaction,
+)
 
 logger = get_logger("credentials")
 
@@ -32,6 +36,10 @@ KEY_GEMINI_API = "gemini_api_key"
 ENV_GEMINI_API = "GEMINI_API_KEY"
 KEY_OPENROUTER_API = "openrouter_api_key"
 ENV_OPENROUTER_API = "OPENROUTER_API_KEY"
+KEY_GROQ_API = "groq_api_key"
+ENV_GROQ_API = "GROQ_API_KEY"
+KEY_ARENA_API = "arena_api_key"
+ENV_ARENA_API = "ARENA_API_KEY"
 
 
 class _Win32CredentialBackend:
@@ -225,7 +233,7 @@ def sanitize_api_key(raw: str | None) -> str:
     cleaned = (raw or "").strip()
     if not cleaned:
         return ""
-    for prefix in ("GEMINI_API_KEY=", "GOOGLE_API_KEY=", "OPENROUTER_API_KEY=", "ANTHROPIC_AUTH_TOKEN=", "API_KEY="):
+    for prefix in ("GEMINI_API_KEY=", "GOOGLE_API_KEY=", "OPENROUTER_API_KEY=", "GROQ_API_KEY=", "ANTHROPIC_AUTH_TOKEN=", "API_KEY="):
         if cleaned.upper().startswith(prefix):
             cleaned = cleaned[len(prefix):].strip()
             break
@@ -352,6 +360,17 @@ class CredentialStore:
             unregister_secret_for_redaction(previous)
         logger.info("Cleared credential '%s'.", name)
 
+    def get_arena_api_key(self) -> str:
+        """Convenience accessor for the Arena.ai API key."""
+        return self.get_secret(KEY_ARENA_API, env_var=ENV_ARENA_API)
+
+    def set_arena_api_key(self, api_key: str) -> str:
+        """Store Arena.ai key in OS credential storage or the protected fallback."""
+        return self.set_secret(KEY_ARENA_API, api_key)
+
+    def delete_arena_api_key(self) -> None:
+        self.delete_secret(KEY_ARENA_API)
+
     def get_gemini_api_key(self) -> str:
         """Convenience accessor for the Gemini API key."""
         return self.get_secret(KEY_GEMINI_API, env_var=ENV_GEMINI_API)
@@ -413,5 +432,37 @@ class CredentialStore:
         if sanitize_api_key(os.environ.get(ENV_OPENROUTER_API, "")):
             return f"Environment variable ({ENV_OPENROUTER_API})"
         if sanitize_api_key(self._session_cache.get(KEY_OPENROUTER_API, "")):
+            return "Active session cache"
+        return "Not configured"
+
+    def get_groq_api_key(self) -> str:
+        """Convenience accessor for the Groq API key."""
+        return self.get_secret(KEY_GROQ_API, env_var=ENV_GROQ_API)
+
+    def set_groq_api_key(self, api_key: str) -> str:
+        """Convenience setter for the Groq API key. Returns backend label used."""
+        return self.set_secret(KEY_GROQ_API, api_key)
+
+    def delete_groq_api_key(self) -> None:
+        """Convenience deleter for the Groq API key."""
+        self.delete_secret(KEY_GROQ_API)
+
+    def has_groq_api_key(self) -> bool:
+        """Return True if a non-empty Groq API key is available."""
+        return bool(self.get_groq_api_key())
+
+    def get_groq_key_source(self) -> str:
+        """Describe where the active Groq key comes from without revealing it."""
+        if self._backend is not None:
+            try:
+                if sanitize_api_key(self._backend.get(self.service_name, KEY_GROQ_API)):  # type: ignore[attr-defined]
+                    return self.backend_name
+            except Exception:
+                pass
+        if sanitize_api_key(self._fallback.get(self.service_name, KEY_GROQ_API)):
+            return self._fallback.backend_label
+        if sanitize_api_key(os.environ.get(ENV_GROQ_API, "")):
+            return f"Environment variable ({ENV_GROQ_API})"
+        if sanitize_api_key(self._session_cache.get(KEY_GROQ_API, "")):
             return "Active session cache"
         return "Not configured"

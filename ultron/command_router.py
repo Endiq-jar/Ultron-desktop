@@ -30,6 +30,7 @@ from .pc_power import (
     close_app,
     empty_recycle_bin,
     flush_dns,
+    free_memory,
     list_processes,
     lock_pc,
     media_control,
@@ -49,6 +50,7 @@ from .security import (
     evaluate_text_for_denial,
     evaluate_text_read,
 )
+from .startup_apps import disable_all_startup_apps
 
 
 @dataclass
@@ -110,6 +112,34 @@ def parse_command(raw_text: str) -> CommandPlan:
             executor=lambda confirmed, c=exact: run_allowlisted_command(c, confirmed=confirmed),
         )
 
+    # Bulk disable requests get a high-impact approval card and then update the
+    # Windows StartupApproved states; ordinary navigation requests stay read-only.
+    mentions_startup = bool(re.search(r"\b(startup|start-up)\b", low))
+    requests_disable = bool(re.search(r"\b(disable|turn\s+off|deactivate)\b", low))
+    requests_all = bool(re.search(r"\b(all|every|everything|each)\b", low))
+    if mentions_startup and requests_disable and requests_all:
+        return CommandPlan(
+            raw_input=text,
+            intent="disable_all_startup_apps",
+            permission=PermissionLevel.CONFIRMATION_REQUIRED,
+            summary=(
+                "Disable all currently enabled Windows Startup Apps entries in Task Manager. "
+                "Windows security/antivirus entries are protected. Review the count and confirm; "
+                "some machine-wide items may require administrator rights."
+            ),
+            exact_command="Disable enabled Task Manager StartupApproved entries (with confirmation)",
+            executor=lambda confirmed: disable_all_startup_apps(confirmed=confirmed),
+        )
+    if mentions_startup and re.search(r"\b(open|go|show|manage|disable|turn\s+off)\b", low):
+        return CommandPlan(
+            raw_input=text,
+            intent="open_startup_apps",
+            permission=PermissionLevel.SAFE,
+            summary="Open Windows Startup Apps for review; no entries will be changed.",
+            exact_command="ms-settings:startupapps",
+            executor=lambda _confirmed: open_settings_page("startup"),
+        )
+
     # 2.9 Power Actions: Settings deep pages, volume, media, cleanup, video, web search, desktop tools
     m_settings = re.search(
         r"\b(?:open|go\s+to|show)\s+(?:windows\s+)?settings?\s+(?:to|page|for|->|—)?\s*(?:the\s+)?(.+?)(?:\s+page|\s+settings?)?$",
@@ -137,6 +167,17 @@ def parse_command(raw_text: str) -> CommandPlan:
             summary="Safe action: Open Windows Settings → Storage Sense & cleanup options.",
             exact_command="ms-settings:storagesense",
             executor=lambda _confirmed: open_settings_page("storage"),
+        )
+
+    if re.search(r"\b(?:free|release|reclaim)\s+(?:up\s+)?(?:some\s+)?(?:my\s+)?(?:pc\s+)?(?:ram|memory)\b|\b(?:optimize|improve)\s+(?:my\s+)?(?:ram|memory)\b", low):
+        return CommandPlan(
+            raw_input=text,
+            intent="free_memory",
+            permission=PermissionLevel.CONFIRMATION_REQUIRED,
+            summary=("To free RAM, ULTRON will ask Windows to close the largest eligible non-system app. "
+                     "This can lose unsaved work; the target is chosen from current RAM usage when approved."),
+            exact_command="Close largest eligible user app to free RAM",
+            executor=lambda confirmed: free_memory(confirmed=confirmed),
         )
 
     if re.search(r"\b(analyze|scan|check)\s+(?:pc\s+)?(?:cleanup|junk|temp(?:\s+files)?)\b", low):
@@ -227,7 +268,7 @@ def parse_command(raw_text: str) -> CommandPlan:
         return CommandPlan(raw_input=text, intent="set_brightness", permission=PermissionLevel.SAFE, summary=f"Safe action: Set display brightness to {bl}%.", executor=lambda _c, v=bl: set_brightness(v))
 
     if re.search(r"\b(take\s+(?:a\s+)?screenshot|screenshot|capture\s+screen)\b", low):
-        return CommandPlan(raw_input=text, intent="take_screenshot", permission=PermissionLevel.SAFE, summary="Safe action: Save a PNG screenshot to Pictures\\ULTRON_Screenshots.", executor=lambda _c: take_screenshot())
+        return CommandPlan(raw_input=text, intent="take_screenshot", permission=PermissionLevel.CONFIRMATION_REQUIRED, summary="Capture the visible desktop to a local PNG; the image may contain private information.", executor=lambda confirmed: take_screenshot(confirmed=confirmed))
     if re.search(r"\b(minimize\s+all|show\s+desktop)\b", low):
         return CommandPlan(raw_input=text, intent="minimize_all", permission=PermissionLevel.SAFE, summary="Safe action: Minimize all windows (Win+D).", executor=lambda _c: minimize_all_windows())
     if re.search(r"\block\s+(?:my\s+)?(?:pc|computer|screen|workstation)\b", low):
