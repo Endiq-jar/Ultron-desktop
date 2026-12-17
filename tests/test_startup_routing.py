@@ -4,7 +4,10 @@ from __future__ import annotations
 from ultron.action_proposals import _build_proposal
 from ultron.command_router import parse_command
 from ultron.security import PermissionLevel
-from ultron.startup_apps import _disable_approved_entries
+from ultron.startup_apps import (
+    _disable_approved_entries,
+    _disable_missing_run_approvals,
+)
 
 
 class FakeRegistryKey:
@@ -23,6 +26,7 @@ class FakeWinreg:
     HKEY_LOCAL_MACHINE = "HKLM"
     KEY_QUERY_VALUE = 1
     KEY_SET_VALUE = 2
+    REG_SZ = 1
     REG_BINARY = 3
 
     def __init__(self):
@@ -35,6 +39,11 @@ class FakeWinreg:
                 ]),
             (self.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"):
                 FakeRegistryKey([("VendorApp", b"\x02" + b"\x01" * 11, self.REG_BINARY)]),
+            (self.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run"):
+                FakeRegistryKey([
+                    ("NewApp", r"C:\\Apps\\new.exe", self.REG_SZ),
+                    ("SecurityHealthTray", r"C:\\Windows\\SecurityHealthSystray.exe", self.REG_SZ),
+                ]),
         }
 
     def OpenKey(self, hive, subkey, _reserved, _access):
@@ -43,17 +52,25 @@ class FakeWinreg:
         except KeyError as exc:
             raise FileNotFoundError from exc
 
+    def CreateKeyEx(self, hive, subkey, _reserved, _access):
+        key = FakeRegistryKey([])
+        self.keys[(hive, subkey)] = key
+        return key
+
     def EnumValue(self, key, index):
         try:
             return key.values[index]
         except IndexError as exc:
             raise OSError("no more registry values") from exc
 
-    def SetValueEx(self, key, name, _reserved, _value_type, value):
+    def SetValueEx(self, key, name, _reserved, value_type, value):
+        found = any(entry_name == name for entry_name, _current, _kind in key.values)
         key.values = [
             (entry_name, value if entry_name == name else current, entry_type)
             for entry_name, current, entry_type in key.values
         ]
+        if not found:
+            key.values.append((name, value, value_type))
 
 
 def test_task_manager_request_disables_all_after_approval() -> None:
@@ -85,6 +102,19 @@ def test_registry_toggle_disables_enabled_and_leaves_protected_and_existing_stat
     )]
     states = {name: state[0] for name, state, _kind in user_key.values}
     assert states == {"ChatApp": 0x03, "Windows Security notification": 0x02, "OldUpdater": 0x03}
+
+
+def test_untracked_run_apps_get_a_disabled_approval_record() -> None:
+    registry = FakeWinreg()
+    disabled, protected, errors = _disable_missing_run_approvals(registry)
+
+    assert (disabled, protected, errors) == (1, 0, 0)
+    approvals = registry.keys[(
+        registry.HKEY_CURRENT_USER,
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
+    )]
+    assert next(value[0] for name, value, _kind in approvals.values if name == "NewApp") == 0x03
+    assert all(name != "SecurityHealthTray" for name, _value, _kind in approvals.values)
 
 
 def test_chat_action_is_confirmation_gated() -> None:

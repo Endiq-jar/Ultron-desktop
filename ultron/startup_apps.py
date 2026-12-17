@@ -15,6 +15,12 @@ from .logger import get_logger
 
 logger = get_logger("startup_apps")
 
+_RUN_ENTRIES = (
+    ("HKEY_CURRENT_USER", r"Software\Microsoft\Windows\CurrentVersion\Run", "Run"),
+    ("HKEY_CURRENT_USER", r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run", "Run32"),
+    ("HKEY_LOCAL_MACHINE", r"Software\Microsoft\Windows\CurrentVersion\Run", "Run"),
+    ("HKEY_LOCAL_MACHINE", r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run", "Run32"),
+)
 _APPROVED_PATHS = (
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32",
@@ -25,6 +31,88 @@ _PROTECTED_NAME_PARTS = (
     "defender", "securityhealth", "windows security", "antivirus", "anti-virus",
     "endpoint protection", "firewall", "microsoft defender",
 )
+
+
+def _is_protected_startup(name: str, command: str = "") -> bool:
+    searchable = f"{name} {command}".casefold()
+    return any(part in searchable for part in _PROTECTED_NAME_PARTS)
+
+
+def _disable_missing_run_approvals(winreg: Any) -> tuple[int, int, int]:
+    """Disable Run-key apps with no StartupApproved record, creating that state safely."""
+    disabled = protected = errors = 0
+    for hive_name, run_path, approved_kind in _RUN_ENTRIES:
+        hive = getattr(winreg, hive_name, None)
+        if hive is None:
+            continue
+        try:
+            run_key = winreg.OpenKey(hive, run_path, 0, winreg.KEY_QUERY_VALUE)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            errors += 1
+            continue
+        with run_key:
+            index = 0
+            while True:
+                try:
+                    name, command, _value_type = winreg.EnumValue(run_key, index)
+                except OSError:
+                    break
+                index += 1
+                if _is_protected_startup(name, str(command)):
+                    # Never create a disabled approval state for protected security software.
+                    continue
+                approved_path = rf"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\{approved_kind}"
+                try:
+                    approved_key = winreg.OpenKey(
+                        hive,
+                        approved_path,
+                        0,
+                        winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE,
+                    )
+                except FileNotFoundError:
+                    try:
+                        approved_key = winreg.CreateKeyEx(
+                            hive,
+                            approved_path,
+                            0,
+                            winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE,
+                        )
+                    except OSError:
+                        errors += 1
+                        continue
+                except OSError:
+                    errors += 1
+                    continue
+                with approved_key:
+                    if _approval_value_exists(winreg, approved_key, name):
+                        continue
+                    try:
+                        winreg.SetValueEx(
+                            approved_key,
+                            name,
+                            0,
+                            winreg.REG_BINARY,
+                            b"\x03" + b"\x00" * 11,
+                        )
+                    except OSError:
+                        errors += 1
+                    else:
+                        disabled += 1
+    return disabled, protected, errors
+
+
+def _approval_value_exists(winreg: Any, key: Any, expected_name: str) -> bool:
+    index = 0
+    while True:
+        try:
+            name, _value, _value_type = winreg.EnumValue(key, index)
+        except OSError:
+            return False
+        if name.casefold() == expected_name.casefold():
+            return True
+        index += 1
 
 
 def _disable_approved_entries(winreg: Any) -> tuple[int, int, int, int]:
@@ -56,7 +144,7 @@ def _disable_approved_entries(winreg: Any) -> tuple[int, int, int, int]:
                     if value_type != winreg.REG_BINARY or not isinstance(value, bytes) or not value:
                         errors += 1
                         continue
-                    if any(part in name.casefold() for part in _PROTECTED_NAME_PARTS):
+                    if _is_protected_startup(name):
                         protected += 1
                         continue
                     state = value[0]
@@ -95,6 +183,10 @@ def disable_all_startup_apps(*, confirmed: bool = False) -> ActionResult:
         return ActionResult(ok=False, message="Windows registry APIs are unavailable; no startup entries were changed.")
 
     disabled, already_disabled, protected, errors = _disable_approved_entries(winreg)
+    missing_disabled, missing_protected, missing_errors = _disable_missing_run_approvals(winreg)
+    disabled += missing_disabled
+    protected += missing_protected
+    errors += missing_errors
     summary = (
         f"Disabled {disabled} startup app(s); {already_disabled} were already disabled; "
         f"{protected} Windows security/antivirus item(s) were protected."
