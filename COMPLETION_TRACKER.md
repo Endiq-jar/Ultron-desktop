@@ -49,7 +49,7 @@ This tracker records repository-backed work only. “Complete” means implement
 ## Latest validation
 
 - `pytest`: **187 passed** in the broad headless-compatible selection locally (including 15 ZIP and 4 code-rendering tests).
-- GitHub Actions run `50094619928` for commit `47fcc7b`: quality/headless tests and Windows x86/x64 test/build/package jobs passed for the archive helper implementation. Subsequent chat-action and renderer changes have not yet been run through CI. The workflow emitted a non-failing Node.js 20 action deprecation warning.
+- GitHub Actions run `50099424787` for commit `c0921cb`: quality/headless tests and Windows x86/x64 test/build/package jobs passed for the chat renderer changes. The workflow emitted a non-failing Node.js 20 action deprecation warning.
 - Excluded files: `test_app_smoke.py`, `test_bugfixes_v261.py`, `test_coding_agent.py`, `test_file_io_and_consent.py`, `test_openrouter_and_routing.py`, `test_pc_power_and_multiaction.py`, `test_v21_features.py`.
 - `ruff`: passed on `ultron/code_rendering.py`, `ultron/markdown_renderer.py`, `ultron/image_viewer.py`, and new code-rendering tests. The app check passed with pre-existing `BLE001`, `RUF100`, `SIM102`, and `S110` findings ignored.
 - `bandit`: passed on the code-rendering and image-viewer modules; XML validation explicitly rejects DOCTYPE/external entities.
