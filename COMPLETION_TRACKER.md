@@ -47,8 +47,8 @@ This tracker records repository-backed work only. “Complete” means implement
 
 ## Latest validation
 
-- `pytest`: **179 passed** in the broad headless-compatible selection locally (including 11 ZIP-tool tests). The latest GitHub Actions run `50093273174` reported 168 passed before the archive tests were added; CI has not yet run on this archive change.
-- GitHub Actions run `50093273174`: quality/headless job passed; Windows x86 and x64 test/build/package upload jobs passed. The workflow emitted a non-failing Node.js 20 action deprecation warning.
+- `pytest`: **179 passed** in the broad headless-compatible selection locally (including 11 ZIP-tool tests).
+- GitHub Actions run `50094619928` for commit `47fcc7b`: quality/headless tests and Windows x86/x64 test/build/package jobs passed. The workflow emitted a non-failing Node.js 20 action deprecation warning.
 - Excluded files: `test_app_smoke.py`, `test_bugfixes_v261.py`, `test_coding_agent.py`, `test_file_io_and_consent.py`, `test_openrouter_and_routing.py`, `test_pc_power_and_multiaction.py`, `test_v21_features.py`.
 - `ruff`: previously passed on workflow-selected source modules; also passed on `ultron/archive_tools.py` and `tests/test_archive_tools.py`.
 - `bandit`: previously passed on workflow-selected modules; also passed on `ultron/archive_tools.py`.
