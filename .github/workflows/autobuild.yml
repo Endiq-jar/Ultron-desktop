@@ -46,9 +46,13 @@ jobs:
           --ignore=tests/test_v21_features.py
 
   windows-build:
-    name: Build portable Windows x64 app
+    name: Build portable Windows ${{ matrix.architecture }} app
     runs-on: windows-latest
     needs: quality
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: [x86, x64]
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -56,7 +60,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          architecture: x64
+          architecture: ${{ matrix.architecture }}
           cache: pip
           cache-dependency-path: |
             requirements.txt
@@ -86,11 +90,11 @@ jobs:
             main.py
           Copy-Item README.md, INSTALLATION.md, CONFIGURATION.md, SECURITY.md, LICENSE -Destination dist/ULTRONLLM
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
-          Compress-Archive -Path dist/ULTRONLLM -DestinationPath artifacts/ULTRONLLM-Windows-x64.zip -CompressionLevel Optimal
+          Compress-Archive -Path dist/ULTRONLLM -DestinationPath artifacts/ULTRONLLM-Windows-${{ matrix.architecture }}.zip -CompressionLevel Optimal
       - name: Upload Windows build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ULTRONLLM-Windows-x64
-          path: artifacts/ULTRONLLM-Windows-x64.zip
+          name: ULTRONLLM-Windows-${{ matrix.architecture }}
+          path: artifacts/ULTRONLLM-Windows-${{ matrix.architecture }}.zip
           if-no-files-found: error
           retention-days: 14

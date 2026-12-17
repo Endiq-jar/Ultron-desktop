@@ -40,7 +40,7 @@ The Python import path remains `ultron.*`; it has not been renamed. Source runs 
 
 ## Automated Windows build
 
-The GitHub Actions workflow `.github/workflows/autobuild.yml` runs static/security checks and headless tests, then builds a portable Windows x64 onedir bundle with PyInstaller. Successful builds are uploaded as the `ULTRONLLM-Windows-x64` workflow artifact. Frozen builds store mutable config, conversation history, logs, credentials fallback, and memory under `%LOCALAPPDATA%\ULTRONLLM`; on first launch they copy legacy `data/config.json`, `data/conversations.json`, and `.secrets.json` only when corresponding profile files do not already exist. The source installation continues using its existing repository-local `data/` layout.
+The GitHub Actions workflow `.github/workflows/autobuild.yml` runs static/security checks and headless tests, then builds portable Windows x86 (32-bit) and x64 (64-bit) onedir bundles with PyInstaller. Successful builds are uploaded separately as `ULTRONLLM-Windows-x86` and `ULTRONLLM-Windows-x64` workflow artifacts. Frozen builds store mutable config, conversation history, logs, credentials fallback, and memory under `%LOCALAPPDATA%\ULTRONLLM`; on first launch they copy legacy `data/config.json`, `data/conversations.json`, and `.secrets.json` only when corresponding profile files do not already exist. The source installation continues using its existing repository-local `data/` layout.
 
 ## Development and tests
 
