@@ -1,4 +1,4 @@
-"""Hybrid AI Brain orchestrating Gemini Free, OpenRouter Free, and Ollama Local.
+"""Hybrid AI Brain orchestrating Gemini, Groq, OpenRouter Free, and Ollama.
 
 Smart free-only routing:
 - Detects task category (``text``, ``reasoning``, ``coding``, ``image``, ``video``,
@@ -10,8 +10,8 @@ Mode behavior:
 - ``gemini``: Uses Gemini Free only.
 - ``openrouter``: Uses OpenRouter Free only (``:free`` / ``openrouter/free``).
 - ``ollama``: Uses Ollama Local only.
-- ``hybrid``: Tries Gemini Free → OpenRouter Free → Ollama Local, skipping
-  unconfigured/disabled providers cleanly and tagging fallbacks explicitly.
+- ``hybrid``: Tries eligible Gemini models → Groq account models → OpenRouter
+  free models → Ollama Local, skipping unconfigured providers and tagging fallbacks.
 
 Strict non-fallback rules:
 - NEVER falls back after ``UserCancelledError`` (user clicked Stop/Cancel).
@@ -39,6 +39,7 @@ from .exceptions import (
     UserCancelledError,
 )
 from .gemini_client import GeminiClient
+from .groq_client import DEFAULT_GROQ_MODEL, GroqClient
 from .logger import get_logger, redact_secrets
 from .ollama_client import OllamaClient
 from .openrouter_client import OpenRouterClient
@@ -54,6 +55,7 @@ from .task_router import (
 logger = get_logger("brain")
 
 BADGE_GEMINI = "GEMINI ONLINE"
+BADGE_GROQ = "GROQ"
 BADGE_OPENROUTER = "OPENROUTER FREE"
 BADGE_OLLAMA = "OLLAMA LOCAL"
 BADGE_HYBRID_FALLBACK = "HYBRID FALLBACK"
@@ -64,8 +66,8 @@ class BrainResponse:
     """Complete result from one AI chat turn."""
 
     text: str
-    provider: str           # "gemini" | "openrouter" | "ollama"
-    provider_badge: str     # "GEMINI ONLINE" | "OPENROUTER FREE" | "OLLAMA LOCAL" | "HYBRID FALLBACK"
+    provider: str           # "gemini" | "groq" | "openrouter" | "ollama"
+    provider_badge: str     # provider label displayed in the chat UI
     model: str
     fallback_used: bool = False
     fallback_reason: str = ""
@@ -106,7 +108,7 @@ def trim_messages_for_context(
 
 
 class UltronBrain:
-    """High-level 3-provider Hybrid Free AI controller used by the UI and tests."""
+    """Multi-provider AI controller with ordered hybrid failover."""
 
     def __init__(
         self,
@@ -114,15 +116,18 @@ class UltronBrain:
         gemini_client: GeminiClient | None = None,
         ollama_client: OllamaClient | None = None,
         openrouter_client: OpenRouterClient | None = None,
+        groq_client: GroqClient | None = None,
     ) -> None:
         self.config_manager = config_manager
         self.gemini = gemini_client or GeminiClient()
         self.ollama = ollama_client or OllamaClient()
         self.openrouter = openrouter_client or OpenRouterClient()
+        self.groq = groq_client or GroqClient()
 
     def close(self) -> None:
         """Close network sessions held by provider clients."""
         self.gemini.close()
+        self.groq.close()
         self.openrouter.close()
         self.ollama.close()
 
@@ -131,6 +136,7 @@ class UltronBrain:
         cfg = self.config_manager.config
         gemini_ready = cfg.online_ai_enabled and bool(self.config_manager.get_gemini_api_key())
         openrouter_ready = cfg.openrouter_enabled and bool(self.config_manager.get_openrouter_api_key())
+        groq_ready = cfg.groq_enabled and bool(self.config_manager.get_groq_api_key())
         ollama_configured = cfg.local_ai_enabled and bool(cfg.ollama_model)
         if ollama_running is False:
             ollama_ready = False
@@ -155,11 +161,13 @@ class UltronBrain:
             return ("LOCAL MODE", "local") if ollama_ready else ("AI NOT CONFIGURED", "warn")
 
         # Hybrid mode
-        online_count = int(gemini_ready) + int(openrouter_ready)
+        online_count = int(gemini_ready) + int(groq_ready) + int(openrouter_ready)
         if (online_count >= 1 and ollama_ready) or online_count >= 2:
             return "HYBRID MODE", "hybrid"
         if gemini_ready:
             return "ONLINE", "ok"
+        if groq_ready:
+            return "GROQ ONLINE", "ok"
         if openrouter_ready:
             return "OPENROUTER FREE", "ok"
         if ollama_ready:
@@ -178,7 +186,7 @@ class UltronBrain:
         attached_extension: str = "",
         attachments: list[object] | None = None,
     ) -> BrainResponse:
-        """Route a chat conversation across Gemini Free, OpenRouter Free, and Ollama."""
+        """Route a chat through the selected mode, including ordered hybrid failover."""
         cfg = config_override or self.config_manager.config
         trimmed = trim_messages_for_context(
             messages,
@@ -333,6 +341,11 @@ class UltronBrain:
                 cached = self.gemini.get_cached_free_models()
             except Exception:
                 cached = []
+        if not cached and hasattr(self.gemini, "list_models"):
+            try:
+                cached = self.gemini.list_models(api_key, timeout=min(20, cfg.request_timeout))
+            except ProviderError as exc:
+                logger.info("Gemini model discovery unavailable; using fallback priorities (%s).", exc)
         sel = select_free_gemini_model(
             task_category,
             preferred=cfg.gemini_model,
@@ -355,6 +368,7 @@ class UltronBrain:
             on_chunk=on_chunk,
             on_notice=on_provider_notice,
             cancel_event=cancel_event,
+            fallback_models=cached,
             **({"attachments": attachments} if attachments else {}),
         )
         note = getattr(res, "fallback_note", "") or ""
@@ -368,6 +382,56 @@ class UltronBrain:
             fallback_reason=combined_reason,
             task_category=task_category,
             routing_note=sel.note,
+        )
+
+    def _call_groq(
+        self,
+        cfg: UltronConfig,
+        messages: list[dict[str, str]],
+        *,
+        task_category: str,
+        on_chunk: Callable[[str], None] | None,
+        on_provider_notice: Callable[[str], None] | None = None,
+        cancel_event: threading.Event | None,
+        fallback_reason: str = "",
+        attachments: list[object] | None = None,
+    ) -> BrainResponse:
+        if not cfg.groq_enabled:
+            raise ProviderNotConfiguredError("Groq is disabled in Settings.", provider="groq")
+        api_key = self.config_manager.get_groq_api_key()
+        if not api_key:
+            raise ProviderNotConfiguredError(
+                "Groq API key is not configured. Add it in Settings → Groq.", provider="groq"
+            )
+        models = self.groq.get_cached_models()
+        if not models:
+            models = self.groq.list_models(api_key, timeout=min(20, cfg.request_timeout))
+        preferred = DEFAULT_GROQ_MODEL if DEFAULT_GROQ_MODEL in models else models[0]
+        if on_provider_notice is not None:
+            on_provider_notice(f"Groq fallback: checking {len(models)} active chat models...")
+        response = self.groq.generate_chat(
+            api_key=api_key,
+            model=preferred,
+            fallback_models=models,
+            messages=messages,
+            system_instruction=cfg.system_instruction,
+            temperature=cfg.temperature,
+            timeout=min(60, cfg.request_timeout),
+            on_notice=on_provider_notice,
+            cancel_event=cancel_event,
+            attachments=attachments,
+        )
+        if on_chunk is not None:
+            on_chunk(response.text)
+        notes = [note for note in (fallback_reason, response.fallback_note) if note]
+        return BrainResponse(
+            text=response.text,
+            provider="groq",
+            provider_badge=BADGE_HYBRID_FALLBACK if fallback_reason else BADGE_GROQ,
+            model=response.model,
+            fallback_used=bool(notes),
+            fallback_reason="; ".join(notes),
+            task_category=task_category,
         )
 
     def _call_openrouter(
@@ -401,6 +465,13 @@ class UltronBrain:
                 catalog = self.openrouter.get_cached_catalog()
             except Exception:
                 catalog = []
+        if not catalog and hasattr(self.openrouter, "list_free_models"):
+            try:
+                catalog = [item.raw for item in self.openrouter.list_free_models(
+                    api_key, timeout=min(20, cfg.request_timeout)
+                ) if item.raw]
+            except ProviderError as exc:
+                logger.info("OpenRouter model discovery unavailable; using free router fallback (%s).", exc)
         primary_or, fallbacks_or, note_or = select_free_openrouter_models(
             task_category,
             preferred=cfg.openrouter_model,
@@ -493,7 +564,7 @@ class UltronBrain:
         cancel_event: threading.Event | None,
         attachments: list[object] | None = None,
     ) -> BrainResponse:
-        """Try Gemini Free → OpenRouter Free → Ollama Local on recoverable failures."""
+        """Try Gemini models → Groq models → OpenRouter free models → local Ollama."""
         errors: list[tuple[str, str]] = []
         streamed_any = False
 
@@ -535,7 +606,46 @@ class UltronBrain:
         if cancel_event and cancel_event.is_set():
             raise UserCancelledError()
 
-        # 2. OpenRouter Free (only attempted if enabled AND API key is configured)
+        # 2. Groq (enumerate active chat models on the account and try them in order)
+        has_groq_key = bool(self.config_manager.get_groq_api_key())
+        if cfg.groq_enabled and has_groq_key:
+            prior_reason = "; ".join(f"{provider}: {message}" for provider, message in errors)
+            if on_provider_notice is not None:
+                on_provider_notice("Gemini unavailable; switching to Groq model fallback...")
+            try:
+                return self._call_groq(
+                    cfg,
+                    messages,
+                    task_category=task_category,
+                    on_chunk=_tracked_chunk if on_chunk is not None else None,
+                    on_provider_notice=on_provider_notice,
+                    cancel_event=cancel_event,
+                    fallback_reason=prior_reason,
+                    attachments=attachments,
+                )
+            except (UserCancelledError, SecurityRefusalError):
+                raise
+            except ProviderError as exc:
+                if not exc.recoverable:
+                    raise
+                msg = redact_secrets(str(exc))
+                errors.append(("Groq", msg))
+                logger.warning("Hybrid mode: Groq failed (%s).", msg)
+                if streamed_any:
+                    raise ProviderError(
+                        f"Groq stream interrupted after partial output ({msg}).",
+                        provider="groq",
+                        recoverable=True,
+                    ) from exc
+        elif not cfg.groq_enabled:
+            errors.append(("Groq", "Groq is disabled in Settings."))
+        else:
+            errors.append(("Groq", "Groq API key is not configured."))
+
+        if cancel_event and cancel_event.is_set():
+            raise UserCancelledError()
+
+        # 3. OpenRouter Free (tries eligible :free models from the live catalog)
         has_or_key = bool(self.config_manager.get_openrouter_api_key())
         if cfg.openrouter_enabled and has_or_key:
             prior_reason = "; ".join(f"{p}: {m}" for p, m in errors)
@@ -566,11 +676,15 @@ class UltronBrain:
                         provider="openrouter",
                         recoverable=True,
                     ) from exc
+        elif not cfg.openrouter_enabled:
+            errors.append(("OpenRouter", "OpenRouter is disabled in Settings."))
+        else:
+            errors.append(("OpenRouter", "OpenRouter API key is not configured."))
 
         if cancel_event and cancel_event.is_set():
             raise UserCancelledError()
 
-        # 3. Local Ollama fallback
+        # 4. Local Ollama fallback
         last_reason = "; ".join(f"{p}: {m}" for p, m in errors)
         if on_provider_notice is not None and errors:
             on_provider_notice(f"{errors[-1][0]} unavailable ({errors[-1][1]}). Switching to local Ollama...")
@@ -578,7 +692,7 @@ class UltronBrain:
         if not cfg.local_ai_enabled:
             bullet_lines = "\n".join(f"• {p}: {m}" for p, m in errors)
             raise ProviderError(
-                f"Both providers unavailable.\n{bullet_lines}\n• Ollama: Local AI is disabled in Settings.",
+                f"All configured cloud providers are unavailable.\n{bullet_lines}\n• Ollama: Local AI is disabled in Settings.",
                 recoverable=False,
             )
 
@@ -601,8 +715,6 @@ class UltronBrain:
             bullet_lines = "\n".join(f"• {p}: {m}" for p, m in errors)
             raise ProviderError(
                 f"Hybrid AI failed — no enabled provider could answer.\n{bullet_lines}\n\n"
-                "Tip: Add a free OpenRouter API key in Settings (uses :free models only), "
-                "switch Gemini to a free backup model (e.g. gemini-3.8-flash), "
-                "or select a local Ollama model for offline fallback.",
+                "Tip: Configure Gemini, Groq, and OpenRouter keys in Settings, or select a local Ollama model.",
                 recoverable=False,
             ) from ollama_exc

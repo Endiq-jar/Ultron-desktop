@@ -42,7 +42,7 @@ GEMINI_OVERLOAD_FALLBACK_MODELS: tuple[str, ...] = (
     "gemini-4-hydrogen",
     "gemma-4-31b-it",
 )
-_TRANSIENT_OVERLOAD_CODES = frozenset({500, 502, 503, 504})
+_TRANSIENT_OVERLOAD_CODES = frozenset({429, 500, 502, 503, 504})
 
 
 @dataclass
@@ -342,6 +342,7 @@ class GeminiClient:
         cancel_event: threading.Event | None = None,
         auto_fallback_models: bool = True,
         retry_delay_s: float = 1.0,
+        fallback_models: list[str] | None = None,
         attachments: list[Any] | None = None,
     ) -> GeminiResponse:
         """Send a multi-turn conversation to Gemini ``generateContent`` (or SSE stream).
@@ -372,8 +373,15 @@ class GeminiClient:
         # Build ordered candidate list: [primary, primary_retry] + backup models on 5xx overload
         backup_models: list[str] = []
         if auto_fallback_models:
-            for alt in GEMINI_OVERLOAD_FALLBACK_MODELS:
-                if alt.lower() != primary_model.lower() and alt not in backup_models:
+            # Try every discovered eligible model before fixed known-good fallbacks.
+            for alt in [*(fallback_models or []), *GEMINI_OVERLOAD_FALLBACK_MODELS]:
+                alt = str(alt or "").strip().removeprefix("models/")
+                if (
+                    alt
+                    and alt.lower() != primary_model.lower()
+                    and is_free_gemini_model(alt)
+                    and alt not in backup_models
+                ):
                     backup_models.append(alt)
 
         attempts: list[tuple[str, bool]] = [(primary_model, False)]
@@ -441,8 +449,10 @@ class GeminiClient:
                 raise
             except ModelUnavailableError as exc:
                 # If a *backup* model happens to be unavailable for this account, continue trying next backup
-                if candidate_model != primary_model and idx + 1 < len(attempts):
-                    logger.warning("Gemini backup model '%s' unavailable; trying next backup.", candidate_model)
+                if idx + 1 < len(attempts):
+                    if candidate_model == primary_model and attempts[idx + 1] == (primary_model, True):
+                        attempts.pop(idx + 1)
+                    logger.warning("Gemini model '%s' unavailable; trying next eligible model.", candidate_model)
                     last_err = exc
                     continue
                 raise

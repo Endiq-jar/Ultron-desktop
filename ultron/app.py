@@ -50,6 +50,7 @@ from .actions import (
 from .markdown_renderer import clean_display_text, render_markdown_into_text
 from .brain import (
     BADGE_GEMINI,
+    BADGE_GROQ,
     BADGE_HYBRID_FALLBACK,
     BADGE_OLLAMA,
     BADGE_OPENROUTER,
@@ -191,6 +192,7 @@ class UltronApp:
         self._var_ai_mode = tk.StringVar()
         self._var_online_enabled = tk.BooleanVar()
         self._var_openrouter_enabled = tk.BooleanVar(value=True)
+        self._var_groq_enabled = tk.BooleanVar(value=True)
         self._var_local_enabled = tk.BooleanVar()
         self._var_auto_route = tk.BooleanVar(value=True)
         self._var_chat_task = tk.StringVar(value=TASK_LABELS[TASK_AUTO])
@@ -206,6 +208,7 @@ class UltronApp:
         self._var_show_key = tk.BooleanVar(value=False)
         self._var_gemini_model = tk.StringVar()
         self._var_openrouter_key = tk.StringVar()
+        self._var_groq_key = tk.StringVar()
         self._var_show_or_key = tk.BooleanVar(value=False)
         self._var_openrouter_model = tk.StringVar()
         self._var_ollama_url = tk.StringVar()
@@ -419,6 +422,13 @@ class UltronApp:
                     parent=self.root,
                 ):
                     self._save_openrouter_key_only_clicked()
+            if self._var_groq_key.get().strip():
+                if messagebox.askyesno(
+                    "Unsaved Groq API Key",
+                    "You entered a Groq API key that has not been saved yet.\n\nSave it securely before leaving Settings?",
+                    parent=self.root,
+                ):
+                    self._save_groq_key_only_clicked()
         c = COLORS
         for k, frame in self._pages.items():
             frame.pack_forget()
@@ -507,6 +517,8 @@ class UltronApp:
             self._render_gemini_test(payload)
         elif event == "gemini_models":
             self._render_gemini_models(payload)
+        elif event == "groq_test":
+            self._render_groq_test(payload)
         elif event == "openrouter_test":
             self._render_openrouter_test(payload)
         elif event == "openrouter_models":
@@ -553,7 +565,7 @@ class UltronApp:
         tk.Label(hero, text=APP_TAGLINE, bg=c["bg_card"], fg=c["accent_hover"], font=FONTS["subheading"]).pack(anchor="w", pady=(2, 8))
         tk.Label(
             hero,
-            text="Hybrid desktop intelligence pairing Google Gemini online reasoning with private local Ollama models and safe, allowlisted Windows control.",
+            text="Hybrid desktop intelligence with Google Gemini, Groq, OpenRouter, local Ollama fallback, and safe, allowlisted Windows control.",
             bg=c["bg_card"],
             fg=c["text_secondary"],
             font=FONTS["body"],
@@ -644,10 +656,14 @@ class UltronApp:
         self._home_status_badge.configure(text=f"  {status_text}  ", bg=bg, fg=fg)
 
         self._home_mode_val.configure(text=AI_MODE_LABELS.get(cfg.ai_mode, cfg.ai_mode))
+        groq_ready = cfg.groq_enabled and self.config_manager.credentials.has_groq_api_key()
         or_ready = cfg.openrouter_enabled and self.config_manager.credentials.has_openrouter_api_key()
-        or_hint = f" | OpenRouter Free: {'Ready' if or_ready else 'No Key'}"
+        provider_hint = (
+            f" | Groq: {'Ready' if groq_ready else 'No Key'}"
+            f" | OpenRouter Free: {'Ready' if or_ready else 'No Key'}"
+        )
         mode_desc = {
-            AI_MODE_HYBRID: f"Gemini Free → OpenRouter Free → Ollama Local.{or_hint}",
+            AI_MODE_HYBRID: f"Gemini models → Groq models → OpenRouter Free models → Ollama Local.{provider_hint}",
             AI_MODE_GEMINI: "Smart FREE-tier Gemini routing by task (text, reasoning, coding, image, video, audio).",
             AI_MODE_OPENROUTER: "Strictly :free / openrouter/free models routed by task ($0 cost).",
             AI_MODE_OLLAMA: "Processes everything privately on your local Ollama instance.",
@@ -1802,6 +1818,7 @@ class UltronApp:
         if self._stream_meta_label is not None:
             bmap = {
                 BADGE_GEMINI: (c["ok_bg"], c["ok"]),
+                BADGE_GROQ: (c["ok_bg"], c["ok"]),
                 BADGE_OPENROUTER: (c["ok_bg"], c["ok"]),
                 BADGE_OLLAMA: (c["local_bg"], c["local"]),
                 BADGE_HYBRID_FALLBACK: (c["hybrid_bg"], c["hybrid"]),
@@ -2511,6 +2528,33 @@ class UltronApp:
         make_button(gb, "Test Gemini Connection", self._test_gemini_clicked, variant="primary", padx=14, pady=6).pack(side=tk.LEFT, padx=(0, 8))
         make_button(gb, "Configure in Settings", lambda: self.show_page("settings"), variant="secondary", padx=14, pady=6).pack(side=tk.LEFT)
 
+        # Groq card
+        gr_card = make_card(body, border_color=c["border_strong"])
+        gr_card.pack(fill=tk.X, pady=(0, 14))
+        grh = tk.Frame(gr_card, bg=c["bg_card"])
+        grh.pack(fill=tk.X)
+        tk.Label(
+            grh, text="Groq — Account Chat Models", bg=c["bg_card"],
+            fg=c["text_primary"], font=FONTS["heading"],
+        ).pack(side=tk.LEFT)
+        self._prov_groq_badge = make_badge(grh, "UNKNOWN", "muted")
+        self._prov_groq_badge.pack(side=tk.RIGHT)
+        self._prov_groq_info = tk.Label(
+            gr_card, text="", bg=c["bg_card"], fg=c["text_secondary"],
+            font=FONTS["body"], justify="left", wraplength=760,
+        )
+        self._prov_groq_info.pack(anchor="w", pady=(8, 10))
+        grb = tk.Frame(gr_card, bg=c["bg_card"])
+        grb.pack(anchor="w")
+        make_button(
+            grb, "Test Groq & List Models", self._test_groq_clicked,
+            variant="primary", padx=14, pady=6,
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        make_button(
+            grb, "Configure in Settings", lambda: self.show_page("settings"),
+            variant="secondary", padx=14, pady=6,
+        ).pack(side=tk.LEFT)
+
         # OpenRouter Free card
         or_card = make_card(body, border_color=c["border_strong"])
         or_card.pack(fill=tk.X, pady=(0, 14))
@@ -2546,10 +2590,10 @@ class UltronApp:
         # Comparison card
         cmp_card = make_card(body)
         cmp_card.pack(fill=tk.X)
-        tk.Label(cmp_card, text="GEMINI FREE  VS  OPENROUTER FREE  VS  OLLAMA LOCAL  VS  HYBRID", bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"]).pack(anchor="w", pady=(0, 10))
+        tk.Label(cmp_card, text="GEMINI  VS  GROQ  VS  OPENROUTER FREE  VS  OLLAMA LOCAL  VS  HYBRID", bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"]).pack(anchor="w", pady=(0, 10))
         rows = [
             ("Internet Required", "Gemini: Yes  |  Ollama: No (100% offline)  |  Hybrid: Falls back offline automatically"),
-            ("Data Privacy", "Gemini: Sent to Google API  |  Ollama: Never leaves your PC  |  Hybrid: Uses Gemini first, local on fallback"),
+            ("Data Privacy", "Cloud fallback sends prompts to Gemini, Groq, then OpenRouter; Ollama keeps inference local when reached."),
             ("Hardware Load", "Gemini: Minimal local RAM/CPU  |  Ollama: Uses PC RAM / GPU  |  Hybrid: Fast cloud with local safety net"),
             ("Cost", "Gemini: Free tier & paid tiers  |  Ollama: Free & local  |  Hybrid: Best of both"),
         ]
@@ -2578,6 +2622,21 @@ class UltronApp:
                 f"Credential Source: {key_src}"
             )
         )
+
+        groq_key = self.config_manager.credentials.has_groq_api_key()
+        groq_source = self.config_manager.credentials.get_groq_key_source()
+        if not cfg.groq_enabled:
+            self._prov_groq_badge.configure(text="  DISABLED  ", bg=c["bg_elevated"], fg=c["text_muted"])
+            self._prov_groq_info.configure(text="Groq fallback is disabled in Settings.")
+        elif groq_key:
+            self._prov_groq_badge.configure(text="  CONFIGURED  ", bg=c["ok_bg"], fg=c["ok"])
+            self._prov_groq_info.configure(
+                text=f"Hybrid fallback checks active chat models returned by Groq. Credential Source: {groq_source}. "
+                     "Availability and rate limits depend on the Groq account."
+            )
+        else:
+            self._prov_groq_badge.configure(text="  KEY MISSING  ", bg=c["warn_bg"], fg=c["warn"])
+            self._prov_groq_info.configure(text="Add your Groq API key in Settings to enable this fallback.")
 
         or_key = self.config_manager.credentials.has_openrouter_api_key()
         or_src = self.config_manager.credentials.get_openrouter_key_source()
@@ -2681,6 +2740,7 @@ class UltronApp:
         toggles.pack(fill=tk.X)
         for text, var in (
             ("Enable Gemini (Free)", self._var_online_enabled),
+            ("Enable Groq fallback", self._var_groq_enabled),
             ("Enable OpenRouter (Free)", self._var_openrouter_enabled),
             ("Enable Ollama (Local)", self._var_local_enabled),
             ("Stream Responses", self._var_stream),
@@ -2796,6 +2856,52 @@ class UltronApp:
 
         self._lbl_gemini_test = tk.Label(gem_card, text="", bg=c["bg_card"], fg=c["text_secondary"], font=FONTS["small"], wraplength=740, justify="left")
         self._lbl_gemini_test.pack(anchor="w")
+
+        # Groq Free API Settings Card
+        groq_card = make_card(body)
+        groq_card.pack(fill=tk.X, pady=(0, 14))
+        tk.Label(
+            groq_card,
+            text="GROQ — API FALLBACK (ACCOUNT MODELS)",
+            bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"],
+        ).pack(anchor="w", pady=(0, 8))
+        self._lbl_groq_key_status = tk.Label(
+            groq_card, text="", bg=c["bg_card"], fg=c["text_secondary"], font=FONTS["small"]
+        )
+        self._lbl_groq_key_status.pack(anchor="w", pady=(0, 8))
+        groq_key_row = tk.Frame(groq_card, bg=c["bg_card"])
+        groq_key_row.pack(fill=tk.X, pady=(0, 8))
+        tk.Label(
+            groq_key_row, text="Groq API Key", width=22, anchor="w",
+            bg=c["bg_card"], fg=c["text_primary"], font=FONTS["small_bold"],
+        ).pack(side=tk.LEFT)
+        self._entry_groq_key = make_entry(groq_key_row, textvariable=self._var_groq_key, show="•")
+        self._entry_groq_key.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8), ipady=5)
+        self._entry_groq_key.bind("<Return>", lambda _e: self._save_groq_key_only_clicked())
+        make_button(
+            groq_key_row, "Save Key", self._save_groq_key_only_clicked,
+            variant="primary", padx=12, pady=5,
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        make_button(
+            groq_key_row, "Clear Key", self._clear_stored_groq_key,
+            variant="danger", padx=10, pady=5,
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        make_button(
+            groq_key_row, "Test Groq", self._test_groq_clicked,
+            variant="secondary", padx=12, pady=5,
+        ).pack(side=tk.LEFT)
+        tk.Label(
+            groq_card,
+            text="Hybrid order: Gemini models → Groq active chat models → OpenRouter :free models → Ollama. "
+                 "Check Groq account limits and billing; active models and quotas are controlled by Groq.",
+            bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"],
+            wraplength=760, justify="left",
+        ).pack(anchor="w", pady=(0, 8))
+        self._lbl_groq_test = tk.Label(
+            groq_card, text="", bg=c["bg_card"], fg=c["text_secondary"],
+            font=FONTS["small"], wraplength=740, justify="left",
+        )
+        self._lbl_groq_test.pack(anchor="w")
 
         # OpenRouter Free Settings Card
         or_card = make_card(body)
@@ -3003,6 +3109,7 @@ class UltronApp:
         self._var_ai_mode.set(AI_MODE_LABELS.get(cfg.ai_mode, AI_MODE_LABELS[AI_MODE_HYBRID]))
         self._var_online_enabled.set(cfg.online_ai_enabled)
         self._var_openrouter_enabled.set(cfg.openrouter_enabled)
+        self._var_groq_enabled.set(cfg.groq_enabled)
         self._var_local_enabled.set(cfg.local_ai_enabled)
         self._var_auto_route.set(cfg.auto_route_models)
         self._var_require_permission.set(cfg.require_permission_always)
@@ -3016,6 +3123,7 @@ class UltronApp:
         self._var_gemini_key.set("")
         self._var_gemini_model.set(cfg.gemini_model)
         self._var_openrouter_key.set("")
+        self._var_groq_key.set("")
         self._var_openrouter_model.set(cfg.openrouter_model)
         self._var_ollama_url.set(cfg.ollama_url)
         self._var_ollama_model.set(cfg.ollama_model)
@@ -3039,6 +3147,18 @@ class UltronApp:
                 text=f"Status: No Gemini API key configured. ({src})",
                 fg=COLORS["warn"],
             )
+        if hasattr(self, "_lbl_groq_key_status"):
+            groq_source = self.config_manager.credentials.get_groq_key_source()
+            if self.config_manager.credentials.has_groq_api_key():
+                self._lbl_groq_key_status.configure(
+                    text=f"Status: Groq API key saved securely ({groq_source}). Input box is left blank for safety.",
+                    fg=COLORS["ok"],
+                )
+            else:
+                self._lbl_groq_key_status.configure(
+                    text=f"Status: No Groq API key configured. ({groq_source})",
+                    fg=COLORS["warn"],
+                )
         if hasattr(self, "_lbl_or_key_status"):
             osrc = self.config_manager.credentials.get_openrouter_key_source()
             if self.config_manager.credentials.has_openrouter_api_key():
@@ -3079,6 +3199,7 @@ class UltronApp:
             ollama_model=self._var_ollama_model.get().strip(),
             online_ai_enabled=bool(self._var_online_enabled.get()),
             openrouter_enabled=bool(self._var_openrouter_enabled.get()),
+            groq_enabled=bool(self._var_groq_enabled.get()),
             local_ai_enabled=bool(self._var_local_enabled.get()),
             auto_route_models=bool(self._var_auto_route.get()),
             preferred_task_type=existing.preferred_task_type,
@@ -3132,6 +3253,78 @@ class UltronApp:
         self._var_show_or_key.set(showing)
         self._entry_or_key.configure(show="" if showing else "•")
         self._btn_toggle_or_key.configure(text="Hide" if showing else "Show")
+
+    def _clear_stored_groq_key(self) -> None:
+        if not messagebox.askyesno(
+            "Clear Groq API Key", "Remove the saved Groq API key from secure storage?", parent=self.root
+        ):
+            return
+        self.config_manager.clear_groq_api_key()
+        self._var_groq_key.set("")
+        self._refresh_key_status_label()
+        self.refresh_header_status()
+        self._lbl_save_status.configure(text="Groq API key removed.", fg=COLORS["warn"])
+
+    def _save_groq_key_only_clicked(self) -> bool:
+        typed = self._var_groq_key.get().strip()
+        if not typed:
+            self._lbl_groq_test.configure(
+                text="Paste your Groq API key before clicking 'Save Key'.", fg=COLORS["warn"]
+            )
+            return False
+        try:
+            backend = self.config_manager.credentials.set_groq_api_key(typed)
+            if not self.config_manager.get_groq_api_key():
+                raise RuntimeError("Saved Groq key could not be read back.")
+            self._var_groq_key.set("")
+            self._refresh_key_status_label()
+            self.refresh_header_status()
+            msg = f"Groq API key saved & verified ({backend})."
+            self._lbl_groq_test.configure(text=msg, fg=COLORS["ok"])
+            self._lbl_save_status.configure(text=msg, fg=COLORS["ok"])
+            return True
+        except Exception as exc:
+            msg = f"Failed to save Groq API key: {redact_secrets(str(exc))}"
+            self._lbl_groq_test.configure(text=msg, fg=COLORS["err"])
+            self._lbl_save_status.configure(text=msg, fg=COLORS["err"])
+            return False
+
+    def _test_groq_clicked(self) -> None:
+        typed = sanitize_api_key(self._var_groq_key.get())
+        api_key = typed or self.config_manager.get_groq_api_key()
+        timeout = min(20, max(8, self.config_manager.config.request_timeout))
+        self._lbl_groq_test.configure(text="Checking Groq key and active models...", fg=COLORS["warn"])
+
+        def _worker() -> None:
+            result = self.brain.groq.test_connection(api_key, timeout=timeout)
+            self._emit("groq_test", (result, typed))
+
+        self._spawn(_worker)
+
+    def _render_groq_test(self, payload) -> None:
+        result, tested_new_key = payload
+        message = result.message
+        if result.ok and tested_new_key:
+            try:
+                backend = self.config_manager.credentials.set_groq_api_key(tested_new_key)
+                if sanitize_api_key(self._var_groq_key.get()) == tested_new_key:
+                    self._var_groq_key.set("")
+                self._refresh_key_status_label()
+                self.refresh_header_status()
+                message = f"{message} — API key saved securely ({backend})."
+            except Exception as exc:
+                message = f"{message} (Key save failed: {redact_secrets(str(exc))})"
+        color = COLORS["ok"] if result.ok else COLORS["err"]
+        self._lbl_groq_test.configure(text=message, fg=color)
+        if self._current_page == "providers":
+            self._prov_groq_info.configure(text=message)
+            self._prov_groq_badge.configure(
+                text="  CONNECTED  " if result.ok else "  FAILED  ",
+                bg=COLORS["ok_bg"] if result.ok else COLORS["err_bg"],
+                fg=color,
+            )
+        if result.ok and tested_new_key:
+            self._lbl_save_status.configure(text="Verified Groq API key saved securely.", fg=COLORS["ok"])
 
     def _copy_claude_config_clicked(self) -> None:
         txt = format_claude_export_snippets(
@@ -3235,11 +3428,13 @@ class UltronApp:
         try:
             typed_key = self._var_gemini_key.get().strip()
             typed_or_key = self._var_openrouter_key.get().strip()
+            typed_groq_key = self._var_groq_key.get().strip()
             cfg = self._collect_config_from_form()
             self.config_manager.save(
                 cfg,
                 new_gemini_api_key=typed_key if typed_key else None,
                 new_openrouter_api_key=typed_or_key if typed_or_key else None,
+                new_groq_api_key=typed_groq_key if typed_groq_key else None,
             )
             if typed_key:
                 if not self.config_manager.get_gemini_api_key():
@@ -3249,13 +3444,19 @@ class UltronApp:
                 if not self.config_manager.get_openrouter_api_key():
                     raise RuntimeError("OpenRouter API key could not be verified after saving.")
                 self._var_openrouter_key.set("")
+            if typed_groq_key:
+                if not self.config_manager.get_groq_api_key():
+                    raise RuntimeError("Groq API key could not be verified after saving.")
+                self._var_groq_key.set("")
             self.history.prune_expired(cfg.history_retention_days)
             self._refresh_key_status_label()
             self.refresh_header_status()
-            if typed_key or typed_or_key:
+            if typed_key or typed_or_key or typed_groq_key:
                 saved_parts = []
                 if typed_key:
                     saved_parts.append("Gemini key")
+                if typed_groq_key:
+                    saved_parts.append("Groq key")
                 if typed_or_key:
                     saved_parts.append("OpenRouter key")
                 self._lbl_save_status.configure(
@@ -3271,7 +3472,7 @@ class UltronApp:
     def _reset_settings_clicked(self) -> None:
         if not messagebox.askyesno(
             "Reset Settings",
-            "Reset all settings to defaults? Your saved Gemini API key will be kept.",
+            "Reset all settings to defaults? Your saved provider API keys will be kept.",
             parent=self.root,
         ):
             return

@@ -3,8 +3,8 @@
 Single source of truth for all non-secret settings. API credentials are stored
 separately in :class:`~ultron.credentials.CredentialStore`.
 
-Automatically migrates legacy configuration keys (such as ``online_api_key`` or
-``gemini_api_key`` stored inside ``config.json``) into the credential store and
+Automatically migrates legacy configuration keys (such as ``online_api_key``,
+``gemini_api_key``, or ``groq_api_key`` stored inside ``config.json``) into the credential store and
 removes them from plain configuration files.
 """
 
@@ -76,6 +76,7 @@ class UltronConfig:
     ollama_model: str = ""
     online_ai_enabled: bool = True
     openrouter_enabled: bool = True
+    groq_enabled: bool = True
     local_ai_enabled: bool = True
     auto_route_models: bool = True
     preferred_task_type: str = TASK_AUTO
@@ -158,6 +159,7 @@ class UltronConfig:
             self.openrouter_model = DEFAULT_OPENROUTER_MODEL
         self.online_ai_enabled = bool(self.online_ai_enabled)
         self.openrouter_enabled = bool(self.openrouter_enabled)
+        self.groq_enabled = bool(self.groq_enabled)
         self.local_ai_enabled = bool(self.local_ai_enabled)
         self.auto_route_models = bool(self.auto_route_models)
         t = str(self.preferred_task_type or TASK_AUTO).strip().lower()
@@ -260,6 +262,11 @@ class ConfigManager:
                 if val and not migrated_key:
                     migrated_key = val
 
+        legacy_groq_key = ""
+        if "groq_api_key" in raw_data:
+            legacy_groq_key = str(raw_data.pop("groq_api_key") or "").strip()
+            changed = True
+
         for deprecated_key in _DEPRECATED_KEYS:
             if deprecated_key in raw_data:
                 raw_data.pop(deprecated_key, None)
@@ -289,6 +296,13 @@ class ConfigManager:
         elif migrated_key:
             logger.info("Removed duplicate legacy key from config.json (credential store already populated).")
 
+        if legacy_groq_key and not self.credentials.has_groq_api_key():
+            try:
+                self.credentials.set_groq_api_key(legacy_groq_key)
+                logger.info("Migrated legacy Groq API key into the secure credential store.")
+            except Exception as exc:
+                logger.warning("Failed to migrate legacy Groq key into credential store: %s", exc)
+
         return changed
 
     def save(
@@ -297,6 +311,7 @@ class ConfigManager:
         *,
         new_gemini_api_key: str | None = None,
         new_openrouter_api_key: str | None = None,
+        new_groq_api_key: str | None = None,
     ) -> UltronConfig:
         """Validate and atomically persist configuration.
 
@@ -314,11 +329,14 @@ class ConfigManager:
             self.credentials.set_gemini_api_key(new_gemini_api_key.strip())
         if new_openrouter_api_key is not None and new_openrouter_api_key.strip():
             self.credentials.set_openrouter_api_key(new_openrouter_api_key.strip())
+        if new_groq_api_key is not None and new_groq_api_key.strip():
+            self.credentials.set_groq_api_key(new_groq_api_key.strip())
 
         logger.info(
-            "Saved settings (mode=%s, gemini=%s, openrouter=%s, ollama=%s, auto_route=%s).",
+            "Saved settings (mode=%s, gemini=%s, groq=%s, openrouter=%s, ollama=%s, auto_route=%s).",
             candidate.ai_mode,
             candidate.gemini_model,
+            "enabled" if candidate.groq_enabled else "disabled",
             candidate.openrouter_model,
             candidate.ollama_model or "<none>",
             candidate.auto_route_models,
@@ -341,6 +359,7 @@ class ConfigManager:
         if clear_api_key:
             self.credentials.delete_gemini_api_key()
             self.credentials.delete_openrouter_api_key()
+            self.credentials.delete_groq_api_key()
         logger.info("Configuration reset to defaults (clear_api_key=%s).", clear_api_key)
         return self.config
 
@@ -355,6 +374,14 @@ class ConfigManager:
     def get_openrouter_api_key(self) -> str:
         """Return the active OpenRouter API key from the credential store (or env)."""
         return self.credentials.get_openrouter_api_key()
+
+    def get_groq_api_key(self) -> str:
+        """Return the active Groq API key from the credential store (or env)."""
+        return self.credentials.get_groq_api_key()
+
+    def clear_groq_api_key(self) -> None:
+        """Remove the saved Groq API key."""
+        self.credentials.delete_groq_api_key()
 
     def clear_openrouter_api_key(self) -> None:
         """Explicitly clear the saved OpenRouter API key."""
