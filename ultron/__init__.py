@@ -229,7 +229,7 @@ DEFAULT_SYSTEM_INSTRUCTION = (
     '  {"action": "delete_file", "path": "...", "permanent": false, "reason": "Move to Recycle Bin unless permanent=true"}\n'
     '  {"action": "launch_any_app", "target": "C:\\\\path\\\\to\\\\app.exe or URI", "reason": "..."}\n'
     '  {"action": "download_url", "url": "https://...", "filename": "optional.ext", "reason": "..."}\n'
-    '  {"action": "clean_temp_files"}  |  {"action": "empty_recycle_bin"}  |  {"action": "flush_dns"}  |  {"action": "power_action", "kind": "sleep|restart|shutdown"}  |  {"action": "close_app", "app": "..."}\n'
+    '  {"action": "free_memory", "reason": "Close largest eligible non-system app; unsaved work may be lost"}  |  {"action": "clean_temp_files"}  |  {"action": "empty_recycle_bin"}  |  {"action": "flush_dns"}  |  {"action": "power_action", "kind": "sleep|restart|shutdown"}  |  {"action": "close_app", "app": "..."}\n'
     '  {"action": "create_folder", "path": "..."}  |  {"action": "copy_file", "source": "...", "destination": "..."}  |  {"action": "move_file", "source": "...", "destination": "..."}  |  {"action": "open_url", "url": "https://..."}\n'
     "- When no built-in safe action covers the user's request, use `run_shell` or `write_any_file` so the user can review and explicitly approve it! "
     "Hard safety floor: NEVER propose credential-theft tools (mimikatz/SAM dumps), reverse shells, disk formatting, or touching `.secrets.json`/`.ssh`."

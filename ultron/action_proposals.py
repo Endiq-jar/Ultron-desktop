@@ -61,6 +61,7 @@ from .pc_power import (
     delete_to_recycle_bin,
     empty_recycle_bin,
     flush_dns,
+    free_memory,
     list_folder,
     list_processes,
     lock_pc,
@@ -136,6 +137,7 @@ _TYPED_CATALOG_ACTIONS: frozenset[str] = frozenset({
     "close_app",
     "analyze_cleanup",
     "clean_temp_files",
+    "free_memory",
     "empty_recycle_bin",
     "flush_dns",
     "delete_to_recycle_bin",
@@ -656,6 +658,17 @@ def _build_proposal(data: dict[str, Any], *, allow_consented_commands: bool = Tr
         )
 
     # ---- Cleanup, power & destructive-ish actions (CONFIRMATION_REQUIRED!) ----
+    if action == "free_memory":
+        return ActionProposal(
+            action=action,
+            title="Free RAM by Closing an App",
+            permission=PermissionLevel.CONFIRMATION_REQUIRED,
+            reason=ai_reason or "Requests Windows to close the largest eligible non-system app; unsaved work may be lost.",
+            preview="Close the current largest eligible app to reclaim RAM",
+            raw_params=data,
+            executor=lambda confirmed: free_memory(confirmed=confirmed),
+        )
+
     if action == "clean_temp_files":
         return ActionProposal(
             action=action,

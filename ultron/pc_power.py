@@ -13,7 +13,9 @@ Security invariants:
 
 from __future__ import annotations
 
+import csv
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -752,6 +754,98 @@ def list_processes(top: int = 15) -> ActionResult:
             lines = (res.stdout or "").splitlines()[: limit + 4]
             return ActionResult(ok=True, message="\n".join(lines))
         return ActionResult(ok=False, message="Install optional 'psutil' to list processes on non-Windows systems.")
+
+
+def _process_memory_rows() -> list[tuple[str, int, int]]:
+    """Return process name, PID and resident bytes using psutil or native fallbacks."""
+    try:
+        import psutil  # type: ignore[import-not-found]
+    except ImportError:
+        psutil = None
+
+    if psutil is not None:
+        rows: list[tuple[str, int, int]] = []
+        for proc in psutil.process_iter(["pid", "name", "memory_info"]):
+            try:
+                info = proc.info
+                memory = info.get("memory_info")
+                if memory is not None:
+                    rows.append((str(info.get("name") or "?"), int(info["pid"]), int(memory.rss)))
+            except Exception:
+                continue
+        return rows
+
+    if sys.platform == "win32":
+        result = subprocess.run(
+            ["tasklist.exe", "/FO", "CSV", "/NH"], shell=False,
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        if result.returncode:
+            raise OSError(result.stderr.strip() or "tasklist failed")
+        rows = []
+        for fields in csv.reader(result.stdout.splitlines()):
+            if len(fields) < 5 or not fields[1].isdigit():
+                continue
+            memory_kb = re.sub(r"[^0-9]", "", fields[4])
+            if memory_kb:
+                rows.append((fields[0], int(fields[1]), int(memory_kb) * 1024))
+        return rows
+
+    if sys.platform.startswith("linux") and Path("/proc").is_dir():
+        rows = []
+        for stat_path in Path("/proc").glob("[0-9]*/stat"):
+            try:
+                stat = stat_path.read_text(encoding="utf-8")
+                name = stat[stat.find("(") + 1:stat.rfind(")")]
+                fields = stat[stat.rfind(")") + 2:].split()
+                rss_bytes = int(fields[21]) * os.sysconf("SC_PAGE_SIZE")
+                rows.append((name, int(stat_path.parent.name), rss_bytes))
+            except (OSError, ValueError, IndexError):
+                continue
+        return rows
+    raise RuntimeError("Process memory listing requires psutil or a supported OS fallback")
+
+
+def free_memory(*, confirmed: bool = False) -> ActionResult:
+    """Close the largest eligible user app to reclaim RAM, only after explicit approval."""
+    if not confirmed:
+        return ActionResult(ok=False, message="Explicit approval is required before closing an app to free RAM.")
+    if sys.platform != "win32":
+        return ActionResult(ok=False, message=f"Closing an app to free RAM requires Windows (current OS: {sys.platform}).")
+    try:
+        rows = _process_memory_rows()
+    except Exception as exc:
+        return ActionResult(ok=False, message=f"Could not inspect process memory: {exc}")
+
+    own_name = Path(sys.executable).name.lower()
+    eligible = [
+        row for row in rows
+        if row[0].lower() not in _CRITICAL_PROCESSES
+        and row[0].lower() != own_name
+        and row[2] > 0
+    ]
+    if not eligible:
+        return ActionResult(ok=False, message="No eligible user application was found to close.")
+    name, pid, rss = max(eligible, key=lambda row: row[2])
+    if name.lower() in _CRITICAL_PROCESSES:
+        return ActionResult(ok=False, message=f"Refusing to close protected system process {name}.")
+    try:
+        # Target one selected PID, rather than /IM which can kill every app instance.
+        result = subprocess.run(
+            ["taskkill.exe", "/PID", str(pid)], shell=False,
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return ActionResult(ok=False, message=f"Could not close {name} (PID {pid}): {exc}")
+    output = (result.stdout or result.stderr or "").strip()
+    if result.returncode == 0:
+        return ActionResult(
+            ok=True,
+            message=(f"Requested Windows to close {name} (PID {pid}, about {rss / (1024 ** 2):.0f} MB resident). "
+                     "Unsaved work may be lost. Check RAM again shortly; Windows may reclaim memory asynchronously."),
+            data={"process": name, "pid": pid, "resident_bytes": rss},
+        )
+    return ActionResult(ok=False, message=output or f"Could not close {name} (PID {pid}).")
 
 
 def delete_to_recycle_bin(file_path: str | Path, *, confirmed: bool = False) -> ActionResult:

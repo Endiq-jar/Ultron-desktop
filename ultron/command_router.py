@@ -30,6 +30,7 @@ from .pc_power import (
     close_app,
     empty_recycle_bin,
     flush_dns,
+    free_memory,
     list_processes,
     lock_pc,
     media_control,
@@ -137,6 +138,17 @@ def parse_command(raw_text: str) -> CommandPlan:
             summary="Safe action: Open Windows Settings → Storage Sense & cleanup options.",
             exact_command="ms-settings:storagesense",
             executor=lambda _confirmed: open_settings_page("storage"),
+        )
+
+    if re.search(r"\b(?:free|release|reclaim)\s+(?:up\s+)?(?:some\s+)?(?:my\s+)?(?:pc\s+)?(?:ram|memory)\b|\b(?:optimize|improve)\s+(?:my\s+)?(?:ram|memory)\b", low):
+        return CommandPlan(
+            raw_input=text,
+            intent="free_memory",
+            permission=PermissionLevel.CONFIRMATION_REQUIRED,
+            summary=("To free RAM, ULTRON will ask Windows to close the largest eligible non-system app. "
+                     "This can lose unsaved work; the target is chosen from current RAM usage when approved."),
+            exact_command="Close largest eligible user app to free RAM",
+            executor=lambda confirmed: free_memory(confirmed=confirmed),
         )
 
     if re.search(r"\b(analyze|scan|check)\s+(?:pc\s+)?(?:cleanup|junk|temp(?:\s+files)?)\b", low):
