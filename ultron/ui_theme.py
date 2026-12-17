@@ -1,4 +1,4 @@
-"""Visual design system for ULTRON: obsidian, charcoal, and deep crimson."""
+"""Visual design system for ULTRONLLM: obsidian, charcoal, and emerald."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import sys
 import tkinter as tk
 from tkinter import ttk
 
-# Palette — Black & charcoal base, deep crimson accent, high-contrast clean text
+# Palette — obsidian and charcoal surfaces, emerald accents, high-contrast text
 COLORS = {
     "bg_root": "#0A0A0D",
     "bg_sidebar": "#101015",
@@ -17,11 +17,11 @@ COLORS = {
     "bg_hover": "#23232E",
     "border": "#262633",
     "border_strong": "#353545",
-    "border_accent": "#6E1A26",
-    "accent": "#C81E32",
-    "accent_hover": "#E0283E",
-    "accent_pressed": "#A31628",
-    "accent_muted": "#291217",
+    "border_accent": "#1F6F56",
+    "accent": "#10B981",
+    "accent_hover": "#34D399",
+    "accent_pressed": "#059669",
+    "accent_muted": "#10271F",
     "text_primary": "#F2F2F6",
     "text_secondary": "#A5A5B5",
     "text_muted": "#6E6E80",
@@ -65,7 +65,7 @@ FONTS = {
 
 
 def configure_ttk_styles(root: tk.Misc) -> ttk.Style:
-    """Apply ULTRON's dark crimson theme to ttk widgets."""
+    """Apply ULTRONLLM's dark emerald theme to ttk widgets."""
     style = ttk.Style(root)
     try:
         style.theme_use("clam")

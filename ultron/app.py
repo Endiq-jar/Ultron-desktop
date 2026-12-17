@@ -1,4 +1,4 @@
-"""ULTRON Desktop Application — Tkinter UI with obsidian/charcoal & deep crimson theme.
+"""ULTRONLLM Desktop Application — Tkinter UI with obsidian/charcoal & deep crimson theme.
 
 All network calls, file searches, and system probes run off the main UI thread.
 Background threads communicate strictly through ``self._ui_queue`` so Tkinter widgets
@@ -111,8 +111,9 @@ NAV_ITEMS: tuple[tuple[str, str], ...] = (
     ("files", "File Search"),
     ("commands", "Command Center"),
     ("providers", "AI Providers"),
+    ("memory", "Memory Center"),
     ("settings", "Settings"),
-    ("about", "About ULTRON"),
+    ("about", "About ULTRONLLM"),
 )
 
 _LABEL_TO_MODE = {label: mode for mode, label in AI_MODE_LABELS.items()}
@@ -138,6 +139,13 @@ class UltronApp:
             self.data_dir,
             retention_days=self.config_manager.config.history_retention_days,
         )
+        from .memory import MemoryStore, memory_store_path
+
+        self.memory = MemoryStore(memory_store_path(data_dir))
+        self._memory_records: list[Any] = []
+        self._memory_search_var = tk.StringVar()
+        self._memory_source_var = tk.StringVar()
+        self._memory_approved_var = tk.BooleanVar(value=False)
 
         # Ensure at least one active conversation exists
         convs = self.history.list_conversations()
@@ -219,7 +227,7 @@ class UltronApp:
         self._start_queue_pump()
 
         self.root.protocol("WM_DELETE_WINDOW", self.shutdown)
-        logger.info("ULTRON desktop interface initialized (v%s).", APP_VERSION)
+        logger.info("ULTRONLLM desktop interface initialized (v%s).", APP_VERSION)
 
     # ------------------------------------------------------------------
     # Window & shell layout
@@ -389,6 +397,7 @@ class UltronApp:
         self._build_commands_page()
         self._build_providers_page()
         self._build_settings_page()
+        self._build_memory_page()
         self._build_about_page()
 
     def show_page(self, page_key: str) -> None:
@@ -435,6 +444,8 @@ class UltronApp:
             self._refresh_custom_apps_list()
         elif page_key == "settings":
             self._refresh_key_status_label()
+        elif page_key == "memory":
+            self._refresh_memory_list()
 
     def refresh_header_status(self, *, ollama_running: bool | None = None) -> None:
         if ollama_running is None and self._last_ollama_status is not None:
@@ -673,7 +684,7 @@ class UltronApp:
         if not convs:
             tk.Label(
                 self._home_recent_box,
-                text="No conversations yet. Open AI Chat to start talking with ULTRON.",
+                text="No conversations yet. Open AI Chat to start talking with ULTRONLLM.",
                 bg=c["bg_card"],
                 fg=c["text_muted"],
                 font=FONTS["small"],
@@ -953,7 +964,7 @@ class UltronApp:
         if not conv.messages:
             empty = make_card(container, padx=22, pady=20)
             empty.pack(fill=tk.X, padx=16, pady=24)
-            tk.Label(empty, text="Start a conversation with ULTRON", bg=c["bg_card"], fg=c["text_primary"], font=FONTS["heading"]).pack(anchor="w")
+            tk.Label(empty, text="Start a conversation with ULTRONLLM", bg=c["bg_card"], fg=c["text_primary"], font=FONTS["heading"]).pack(anchor="w")
             tk.Label(
                 empty,
                 text=(
@@ -1180,7 +1191,7 @@ class UltronApp:
 
     def _attach_text_file_clicked(self) -> None:
         paths = filedialog.askopenfilenames(
-            title="Upload File(s) to ULTRON AI",
+            title="Upload File(s) to ULTRONLLM AI",
             filetypes=[
                 ("All Supported", "*.md *.txt *.pdf *.png *.jpg *.jpeg *.webp *.gif *.docx *.xlsx *.pptx *.csv *.json *.py *.js *.ts *.html *.css *.zip *.mp3 *.wav *.mp4 *.webm *.log"),
                 ("Images", "*.png *.jpg *.jpeg *.webp *.gif *.bmp"),
@@ -1423,7 +1434,7 @@ class UltronApp:
             if prop.permission == PermissionLevel.DENIED or prop.executor is None:
                 tk.Label(
                     card,
-                    text="Blocked by ULTRON security policy — cannot run.",
+                    text="Blocked by ULTRONLLM security policy — cannot run.",
                     bg=bg_card,
                     fg=c["err"],
                     font=FONTS["badge"],
@@ -1623,7 +1634,7 @@ class UltronApp:
             messagebox.showwarning(
                 "Secret Detected",
                 "Your message appears to contain an API key or secret token. "
-                "ULTRON will redact it before saving to history. Store API keys only in Settings.",
+                "ULTRONLLM will redact it before saving to history. Store API keys only in Settings.",
                 parent=self.root,
             )
 
@@ -2100,7 +2111,7 @@ class UltronApp:
         self._page_header(
             page,
             "File Search",
-            "Read-only filename and extension search. ULTRON never modifies, moves, or deletes files silently.",
+            "Read-only filename and extension search. ULTRONLLM never modifies, moves, or deletes files silently.",
         )
 
         # Controls card
@@ -2312,7 +2323,7 @@ class UltronApp:
         self._page_header(
             page,
             "Command Center",
-            "Natural-language PC commands enforced strictly by ULTRON's 3-tier security allowlist.",
+            "Natural-language PC commands enforced strictly by ULTRONLLM's 3-tier security allowlist.",
         )
 
         bar_card = make_card(page, padx=16, pady=14)
@@ -2951,7 +2962,7 @@ class UltronApp:
 
         tk.Label(
             par_card,
-            text="Note: Gemini 4 models (e.g. gemini-4-hydrogen) manage sampling internally, so ULTRON automatically omits temperature for them while applying it to Ollama and legacy Gemini models.",
+            text="Note: Gemini 4 models (e.g. gemini-4-hydrogen) manage sampling internally, so ULTRONLLM automatically omits temperature for them while applying it to Ollama and legacy Gemini models.",
             bg=c["bg_card"],
             fg=c["text_muted"],
             font=FONTS["badge"],
@@ -3391,7 +3402,138 @@ class UltronApp:
             self._prov_oll_info.configure(text=res.message)
 
     # ------------------------------------------------------------------
-    # Page 9: About ULTRON
+    # Memory Center — local notes with explicit retention approval
+    # ------------------------------------------------------------------
+    def _build_memory_page(self) -> None:
+        c = COLORS
+        outer = ScrollableFrame(self.content_area)
+        self._pages["memory"] = outer
+        page = tk.Frame(outer.inner, bg=c["bg_root"], padx=26, pady=24)
+        page.pack(fill=tk.BOTH, expand=True)
+        self._page_header(
+            page,
+            "Memory Center",
+            "Local SQLite notes. Only approved memories are searchable; saving does not train model weights.",
+        )
+
+        compose = make_card(page, padx=16, pady=14)
+        compose.pack(fill=tk.X, pady=(0, 14))
+        tk.Label(compose, text="Save a memory", bg=c["bg_card"], fg=c["text_primary"], font=FONTS["subheading"]).pack(anchor="w")
+        self._memory_content = tk.Text(
+            compose, height=5, wrap=tk.WORD, bg=c["bg_input"], fg=c["text_primary"],
+            insertbackground=c["accent"], relief=tk.FLAT, padx=10, pady=8,
+            highlightthickness=1, highlightbackground=c["border_strong"], font=FONTS["body"],
+        )
+        self._memory_content.pack(fill=tk.X, pady=(8, 8))
+        source_row = tk.Frame(compose, bg=c["bg_card"])
+        source_row.pack(fill=tk.X)
+        tk.Label(source_row, text="Source (optional)", bg=c["bg_card"], fg=c["text_secondary"], font=FONTS["small"]).pack(side=tk.LEFT, padx=(0, 8))
+        make_entry(source_row, textvariable=self._memory_source_var).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Checkbutton(
+            compose,
+            text="I approve this note for future memory search",
+            variable=self._memory_approved_var,
+            bg=c["bg_card"], fg=c["text_secondary"], activebackground=c["bg_card"],
+            activeforeground=c["text_primary"], selectcolor=c["bg_input"], font=FONTS["small"],
+        ).pack(anchor="w", pady=(8, 0))
+        make_button(compose, "Save Note", self._memory_add, variant="primary").pack(anchor="e", pady=(8, 0))
+
+        browser = make_card(page, padx=16, pady=14)
+        browser.pack(fill=tk.BOTH, expand=True)
+        tk.Label(browser, text="Saved notes", bg=c["bg_card"], fg=c["text_primary"], font=FONTS["subheading"]).pack(anchor="w")
+        search_row = tk.Frame(browser, bg=c["bg_card"])
+        search_row.pack(fill=tk.X, pady=(8, 8))
+        search_entry = make_entry(search_row, textvariable=self._memory_search_var)
+        search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
+        search_entry.bind("<Return>", lambda _event: self._refresh_memory_list())
+        make_button(search_row, "Search", self._refresh_memory_list, variant="secondary").pack(side=tk.LEFT)
+        self._memory_list = tk.Listbox(
+            browser, height=9, bg=c["bg_input"], fg=c["text_primary"],
+            selectbackground=c["accent_muted"], selectforeground=c["text_primary"],
+            relief=tk.FLAT, highlightthickness=1, highlightbackground=c["border_strong"], font=FONTS["small"],
+        )
+        self._memory_list.pack(fill=tk.BOTH, expand=True)
+        self._memory_detail = tk.Label(
+            browser, text="Select a note to inspect its source and approval state.",
+            bg=c["bg_card"], fg=c["text_secondary"], font=FONTS["small"],
+            justify=tk.LEFT, anchor="w", wraplength=760,
+        )
+        self._memory_detail.pack(fill=tk.X, pady=(8, 6))
+        self._memory_list.bind("<<ListboxSelect>>", self._memory_selection_changed)
+        actions = tk.Frame(browser, bg=c["bg_card"])
+        actions.pack(fill=tk.X)
+        make_button(actions, "Approve Selected", self._memory_approve_selected, variant="primary").pack(side=tk.LEFT, padx=(0, 8))
+        make_button(actions, "Revoke Approval", self._memory_revoke_selected, variant="secondary").pack(side=tk.LEFT, padx=(0, 8))
+        make_button(actions, "Delete Selected", self._memory_delete_selected, variant="danger").pack(side=tk.LEFT)
+        self._refresh_memory_list()
+
+    def _refresh_memory_list(self) -> None:
+        if not hasattr(self, "_memory_list"):
+            return
+        query = self._memory_search_var.get().strip()
+        self._memory_records = self.memory.search(query, limit=100) if query else self.memory.list_records(limit=100)
+        self._memory_list.delete(0, tk.END)
+        for record in self._memory_records:
+            state = "Approved" if record.approved else "Needs approval"
+            preview = " ".join(record.content.split())[:110]
+            self._memory_list.insert(tk.END, f"[{state}] {preview}")
+        if not self._memory_records:
+            self._memory_detail.configure(text="No matching approved notes." if query else "No saved notes yet.")
+
+    def _memory_selected_record(self):
+        if not self._memory_records:
+            return None
+        selection = self._memory_list.curselection()
+        if not selection:
+            return None
+        index = int(selection[0])
+        return self._memory_records[index] if 0 <= index < len(self._memory_records) else None
+
+    def _memory_selection_changed(self, _event=None) -> None:
+        record = self._memory_selected_record()
+        if record is None:
+            return
+        full = self.memory.get(record.memory_id, include_unapproved=True)
+        if full is None:
+            self._refresh_memory_list()
+            return
+        state = "approved" if full.approved else "not approved"
+        source = full.source or "No source recorded"
+        self._memory_detail.configure(text=f"{full.content}\n\nSource: {source}  |  Retrieval: {state}")
+
+    def _memory_add(self) -> None:
+        content = self._memory_content.get("1.0", "end-1c").strip()
+        try:
+            self.memory.add(content, source=self._memory_source_var.get(), approved=self._memory_approved_var.get())
+        except (TypeError, ValueError) as exc:
+            messagebox.showwarning("Memory note not saved", str(exc), parent=self.root)
+            return
+        self._memory_content.delete("1.0", tk.END)
+        self._memory_source_var.set("")
+        self._memory_approved_var.set(False)
+        self._refresh_memory_list()
+
+    def _memory_approve_selected(self) -> None:
+        record = self._memory_selected_record()
+        if record and self.memory.approve(record.memory_id, True):
+            self._refresh_memory_list()
+
+    def _memory_revoke_selected(self) -> None:
+        record = self._memory_selected_record()
+        if record and self.memory.approve(record.memory_id, False):
+            self._refresh_memory_list()
+
+    def _memory_delete_selected(self) -> None:
+        record = self._memory_selected_record()
+        if record is None:
+            messagebox.showinfo("Memory Center", "Select a memory note to delete.", parent=self.root)
+            return
+        if messagebox.askyesno("Delete memory", "Permanently delete the selected local memory note?", parent=self.root):
+            self.memory.delete(record.memory_id)
+            self._refresh_memory_list()
+
+    # ------------------------------------------------------------------
+    # Page 10: About ULTRONLLM
     # ------------------------------------------------------------------
     def _build_about_page(self) -> None:
         c = COLORS
@@ -3527,7 +3669,7 @@ class UltronApp:
         if self._closing:
             return
         self._closing = True
-        logger.info("Shutting down ULTRON cleanly...")
+        logger.info("Shutting down ULTRONLLM cleanly...")
 
         if self._chat_cancel is not None:
             self._chat_cancel.set()
@@ -3554,7 +3696,7 @@ class UltronApp:
 
 
 def launch_app(data_dir: Path | None = None) -> int:
-    """Create the Tk root window and run ULTRON's main loop."""
+    """Create the Tk root window and run ULTRONLLM's main loop."""
     root = tk.Tk()
     app = UltronApp(root, data_dir=data_dir)
     try:
