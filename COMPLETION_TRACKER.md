@@ -43,12 +43,12 @@ This tracker records repository-backed work only. “Complete” means implement
 | A23 | Build/package validation | Complete | GitHub Actions built and uploaded the Windows x86 and x64 portable packages successfully (run `50093273174`). |
 | A24 | Review/stage/commit | Complete | Committed the local implementation as `90bf167`, merged the concurrently advanced remote branch as `6ca6841`, and pushed the current branch. Local runtime files remain preserved; the supplied UI concept image is explicitly labeled as a mockup and included. |
 | A25 | Tagged specialist-agent discovery and tool health check | Complete | Added domain-tagged specialist profiles that are registered only when real tools exist; connected the chat SAFE-sequence coordinator to specialist selection. `ToolHealthChecker` inspects registrations without invoking handlers. Agent tests and selected lint/security checks pass; latest GitHub Actions run succeeded. |
-| A26 | Bounded ZIP archive creation and extraction | Complete | Added confirmation-gated ZIP helpers with sensitive-path and symlink rejection, traversal/special-file/duplicate-name checks, Windows-safe paths, 2,000-entry and 512 MiB bounds, compression-ratio limits, exclusive no-overwrite publication, and rollback on extraction failure. `tests/test_archive_tools.py`: 11 tests pass; included in the 179-test local headless-compatible run. Not exposed through the chat action catalog. |
+| A26 | Bounded ZIP archive creation and extraction | Complete | Added confirmation-gated ZIP helpers and exposed `create_zip_archive` / `extract_zip_archive` as ULTRON chat approval cards. Sensitive-path and symlink rejection, traversal/special-file/duplicate-name checks, Windows-safe paths, 2,000-entry and 512 MiB bounds, compression-ratio limits, exclusive no-overwrite publication, and extraction rollback are covered by 15 archive/action integration tests. |
 
 ## Latest validation
 
-- `pytest`: **179 passed** in the broad headless-compatible selection locally (including 11 ZIP-tool tests).
-- GitHub Actions run `50094619928` for commit `47fcc7b`: quality/headless tests and Windows x86/x64 test/build/package jobs passed. The workflow emitted a non-failing Node.js 20 action deprecation warning.
+- `pytest`: **183 passed** in the broad headless-compatible selection locally (including 15 ZIP helper and chat integration tests).
+- GitHub Actions run `50094619928` for commit `47fcc7b`: quality/headless tests and Windows x86/x64 test/build/package jobs passed for the archive helper implementation. The later chat-action integration has not yet been run through CI. The workflow emitted a non-failing Node.js 20 action deprecation warning.
 - Excluded files: `test_app_smoke.py`, `test_bugfixes_v261.py`, `test_coding_agent.py`, `test_file_io_and_consent.py`, `test_openrouter_and_routing.py`, `test_pc_power_and_multiaction.py`, `test_v21_features.py`.
 - `ruff`: previously passed on workflow-selected source modules; also passed on `ultron/archive_tools.py` and `tests/test_archive_tools.py`.
 - `bandit`: previously passed on workflow-selected modules; also passed on `ultron/archive_tools.py`.

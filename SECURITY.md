@@ -22,6 +22,10 @@ Reminders and public-page watches are stored in a local SQLite database with res
 
 Optional Playwright rendering uses a fresh browser context without the user's profile, cookies, saved passwords, or permissions. It validates public HTTP(S) destinations for navigation and routed requests, blocks downloads and image/media/font resources, and supports inspection or following a visible link only. It does not fill forms or submit transactions. Rendered page text is untrusted. Existing configuration, conversations, logs, credentials, and new database files belong to the local runtime data area and are excluded from Git. Back up the local `data/` directory before upgrades.
 
+## Archive safeguards
+
+ZIP creation and extraction are exposed as confirmation-required ULTRON action cards. The helpers independently require confirmation, reject sensitive paths and symbolic links, refuse existing destinations, and bound archives to 2,000 entries and 512 MiB uncompressed. Extraction rejects traversal paths, duplicate/case-colliding entries, symlinks, special files, Windows-unsafe names, encrypted entries, and excessive compression ratios; a failed extraction rolls back its newly-created destination directory. These checks reduce common archive hazards but do not constitute malware scanning or an operating-system sandbox.
+
 ## Download and command safeguards
 
 URL downloads require an explicit approval card, are limited to 100 MB, use HTTP(S), reject embedded URL credentials and local/private/reserved destinations (including redirects), and save under `CDATA-AGI/Downloads` for source checkouts. Frozen installs use ULTRON's persistent application-data `Downloads` directory. Downloaded files are never launched by the download action; users should not run files they do not trust. Downloaded content can still be malicious, and DNS/network protections are defense-in-depth rather than an OS sandbox.

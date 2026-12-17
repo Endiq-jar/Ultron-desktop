@@ -1530,7 +1530,7 @@ class UltronApp:
                 label_prefix = "BLOCKED"
             elif prop.action == "save_file":
                 label_prefix = "SAVE"
-            elif prop.action in ("run_shell", "delete_file", "write_any_file", "launch_any_app", "download_url"):
+            elif prop.action in ("run_shell", "delete_file", "write_any_file", "launch_any_app", "download_url", "create_zip_archive", "extract_zip_archive"):
                 label_prefix = "CONSENT"
             step_tag = f"[{idx}/{total}] " if total > 1 else ""
             b_bg, b_fg = tier_palette[prop.permission]
@@ -1633,7 +1633,7 @@ class UltronApp:
                 else:
                     consent_btn_txt = (
                         "I Understand — Approve & Run"
-                        if prop.action in ("run_shell", "delete_file", "write_any_file", "launch_any_app", "download_url")
+                        if prop.action in ("run_shell", "delete_file", "write_any_file", "launch_any_app", "download_url", "create_zip_archive", "extract_zip_archive")
                         else "Approve & Run"
                     )
                     make_button(btn_row, consent_btn_txt, _on_approve, variant="primary", padx=12, pady=4, font=FONTS["badge"]).pack(side=tk.LEFT, padx=(0, 8))

@@ -71,6 +71,8 @@ _ACTION_TAGS: dict[str, frozenset[str]] = {
     "append_md_file": frozenset({"file", "writing"}),
     "write_any_file": frozenset({"file", "writing", "coding"}),
     "save_file": frozenset({"file", "writing"}),
+    "create_zip_archive": frozenset({"file", "data"}),
+    "extract_zip_archive": frozenset({"file", "data"}),
     "delete_file": frozenset({"file"}),
     "download_url": frozenset({"file", "research"}),
     "run_shell": frozenset({"coding", "devops", "testing"}),

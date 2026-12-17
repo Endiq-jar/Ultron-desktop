@@ -2,6 +2,7 @@
 
 This milestone adds these stable-in-repository Python entry points:
 
+- `ultron.archive_tools`: `create_zip_archive(paths, destination, confirmed=False)` and `extract_zip_archive(archive_path, destination_dir, confirmed=False)`. The chat action parser exposes these as `create_zip_archive` and `extract_zip_archive` approval cards; the helpers remain independently confirmation-gated.
 - `ultron.runtime`: `migrate_legacy_data`, `runtime_data_location`.
 - `ultron.core`: `ThinkingMode`, `ThinkingProfile`, `get_thinking_profile`, `thinking_modes`.
 - `ultron.providers`: `CostPolicy`, `ModelInfo`, `NoEligibleModelError`, `ProviderAdapter`, `ProviderHealth`, `ProviderRegistry`.

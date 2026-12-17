@@ -43,6 +43,7 @@ from .actions import (
     search_files,
     write_text_file,
 )
+from .archive_tools import create_zip_archive, extract_zip_archive
 from .browser_dom import BrowserDOMReader
 from .consent_actions import (
     assess_consent_command,
@@ -172,6 +173,8 @@ _TYPED_CATALOG_ACTIONS: frozenset[str] = frozenset({
     "launch_any_app",
     "download_url",
     "save_file",
+    "create_zip_archive",
+    "extract_zip_archive",
 })
 
 
@@ -348,7 +351,76 @@ def _build_proposal(data: dict[str, Any], *, allow_consented_commands: bool = Tr
                 status="denied",
             )
 
-    # ---- v2.5.0 Downloadable File Artifact from AI (never silently writes!) ----
+    if action == "create_zip_archive":
+        raw_paths = data.get("paths")
+        if isinstance(raw_paths, str):
+            paths = [raw_paths.strip()] if raw_paths.strip() else []
+        elif isinstance(raw_paths, list) and all(isinstance(path, str) for path in raw_paths):
+            paths = [path.strip() for path in raw_paths if path.strip()]
+        else:
+            paths = []
+        destination = str(data.get("destination", "")).strip()
+        if not paths or len(paths) > 100 or not destination:
+            return ActionProposal(
+                action=action,
+                title="Invalid ZIP creation request",
+                permission=PermissionLevel.DENIED,
+                reason="Provide 1–100 source file/folder paths and a destination .zip path.",
+                preview=json.dumps(data, indent=2)[:400],
+                raw_params=data,
+                status="denied",
+            )
+        for source in paths:
+            decision = evaluate_file_access(source, action="open")
+            if decision.level == PermissionLevel.DENIED:
+                return ActionProposal(action=action, title="Blocked ZIP source", permission=PermissionLevel.DENIED, reason=decision.reason, preview=source, raw_params=data, status="denied")
+        if Path(destination).suffix.lower() != ".zip":
+            return ActionProposal(action=action, title="Invalid ZIP destination", permission=PermissionLevel.DENIED, reason="Archive destination must end in .zip.", preview=destination, raw_params=data, status="denied")
+        decision = evaluate_file_access(destination, action="write")
+        if decision.level == PermissionLevel.DENIED:
+            return ActionProposal(action=action, title="Blocked ZIP destination", permission=PermissionLevel.DENIED, reason=decision.reason, preview=destination, raw_params=data, status="denied")
+        return ActionProposal(
+            action=action,
+            title="Create ZIP Archive",
+            permission=PermissionLevel.CONFIRMATION_REQUIRED,
+            reason=ai_reason or "Create a ZIP containing the selected files/folders. Review source and destination paths; existing destinations are never overwritten.",
+            preview=f"Sources ({len(paths)}):\n" + "\n".join(paths) + f"\n\nDestination:\n{destination}",
+            raw_params={"paths": paths, "destination": destination},
+            executor=lambda confirmed, ps=tuple(paths), dst=destination: create_zip_archive(ps, dst, confirmed=confirmed),
+        )
+
+    if action == "extract_zip_archive":
+        archive_path = str(data.get("archive_path", data.get("archive", ""))).strip()
+        destination = str(data.get("destination_dir", data.get("destination", ""))).strip()
+        if not archive_path or not destination:
+            return ActionProposal(
+                action=action,
+                title="Invalid ZIP extraction request",
+                permission=PermissionLevel.DENIED,
+                reason="Provide an archive_path and a new destination_dir.",
+                preview=json.dumps(data, indent=2)[:400],
+                raw_params=data,
+                status="denied",
+            )
+        source_decision = evaluate_file_access(archive_path, action="open")
+        destination_decision = evaluate_file_access(destination, action="mkdir")
+        if source_decision.level == PermissionLevel.DENIED:
+            return ActionProposal(action=action, title="Blocked ZIP input", permission=PermissionLevel.DENIED, reason=source_decision.reason, preview=archive_path, raw_params=data, status="denied")
+        if destination_decision.level == PermissionLevel.DENIED:
+            return ActionProposal(action=action, title="Blocked extraction destination", permission=PermissionLevel.DENIED, reason=destination_decision.reason, preview=destination, raw_params=data, status="denied")
+        if Path(archive_path).suffix.lower() != ".zip":
+            return ActionProposal(action=action, title="Invalid ZIP input", permission=PermissionLevel.DENIED, reason="Archive input must end in .zip.", preview=archive_path, raw_params=data, status="denied")
+        return ActionProposal(
+            action=action,
+            title="Extract ZIP Archive",
+            permission=PermissionLevel.CONFIRMATION_REQUIRED,
+            reason=ai_reason or "Extract into a new directory only. Archive paths, file types, sizes, and sensitive names will be checked; existing folders are never merged or replaced.",
+            preview=f"Archive:\n{archive_path}\n\nNew destination directory:\n{destination}",
+            raw_params={"archive_path": archive_path, "destination_dir": destination},
+            executor=lambda confirmed, src=archive_path, dst=destination: extract_zip_archive(src, dst, confirmed=confirmed),
+        )
+
+    # ---- Downloadable File Artifact from AI (never silently writes!) ----
     if action in ("save_file", "export_file", "create_download_file"):
         fname = str(data.get("filename") or data.get("name") or "ultron_output.txt").strip()
         content = str(data.get("content", ""))
