@@ -2,29 +2,47 @@
 
 **Think. Learn. Create. Execute. Evolve.**
 
-ULTRONLLM is the continued development of the existing ULTRON Windows desktop assistant, not a replacement project. It retains the `ultron` Python package for compatibility and keeps user data in the existing `data/` directory. Current application version remains **2.6.1** while the transformation is in progress.
+ULTRONLLM is a Windows desktop AI assistant built with Python and Tkinter. It combines cloud and local AI providers with chat, file attachments, conversation history, PC utilities, and approval-gated Windows actions. The compact interface is designed to stay usable on modest hardware, with lightweight page transitions and no heavy animation framework.
 
-## What works today
+> **Project status:** The application is actively evolving. The desktop app and its safety controls are usable today; some newer agent, provider-registry, and package-management modules are still foundations rather than features connected to the main chat flow. See [Current scope](#current-scope).
 
-- Tkinter desktop UI with Home, Chat, PC Status, Applications, File Search, Command Center, AI Providers, Settings, and About views.
-- Arena.ai, Gemini, Groq, OpenRouter, and Ollama clients with hybrid routing in the order Arena.ai account models → Gemini account models → active Groq chat models → OpenRouter account models → optional local Ollama. Paid model use may incur provider charges. Provider credentials are stored in secure credential storage; model availability and quotas follow each account. Paid Claude requests remain a separate coding route.
-- Existing file attachments and downloads, conversation history, credential storage, command routing, and Windows action controls.
-- Independent Windows permission tiers (`SAFE`, `CONFIRMATION_REQUIRED`, `DENIED`). Model responses do not bypass Python-side validation and consent cards.
-- New provider/model registry primitives in `ultron.providers`: adapter-supplied model discovery and health, capability matching, and an explicit free-only default that excludes unknown/paid models.
-- Eight bounded thinking-mode profiles (`ultron.core`) and agent primitives in `ultron.agents`: explicit agent/tool allowlists, step and tool-call budgets, task cancellation, checkpoints, and a bounded lazy worker queue. Profiles are currently library-level and not exposed in the legacy chat selector.
-- New offline SQLite memory in `ultron.memory`, stored by default at `CDATA-AGI/memory.sqlite3`: the live Tkinter Memory Center supports saving notes, approval/revocation, search, inspection, and deletion. Only approved notes appear in search. This stores retrievable notes; it does not train model weights. Database and WAL files are Git-ignored.
-- New metadata-first package catalog in `ultron.packages`: dependency checks, explicit permission review, deactivate/uninstall, and calls only to trusted application handlers. Package manifests and AI-generated code are never imported or executed by the manager.
+## Highlights
 
-The new provider registry, agent, and package APIs are foundations and are **not yet wired into the legacy screens or chat flow**. The SQLite store is connected to the Memory Center view but not automatically injected into chat prompts. The current UI is still the original nine-view application; the requested 27-view redesign, integration of the provider registry with live clients, semantic embeddings, browser research, and generated-package sandbox are not implemented in this milestone. No feature is described as complete merely because its directory or interface exists.
+- **Compact desktop UI:** Home, Chat, PC Status, Applications, File Search, Command Center, AI Providers, Settings, Memory Center, and About. Chat history is collapsible; less-used screens are constructed when opened.
+- **Hybrid provider fallback:** Arena.ai → Gemini → Groq → OpenRouter, trying account-available models before moving to the next provider. Local Ollama can be used after cloud providers fail.
+- **Local inference:** Select an installed Ollama model for local chat.
+- **Attachments and conversation history:** Attach supported files, keep chat history locally, and manage conversations from the UI.
+- **Windows actions with permission checks:** Actions are validated in Python and gated by their permission tier; model output does not authorize an action by itself.
+- **Secure credential handling:** Provider keys are stored with the OS credential manager when available, with the application's restricted local secrets fallback. Keys are not settings-file values.
 
-## Run on Windows
+## Provider order and model costs
 
-1. Install Python 3.11 or newer with Tcl/Tk enabled. The existing launcher supports 32-bit and 64-bit Python where the installed dependencies have compatible wheels.
-2. Extract/clone the repository to a writable folder.
-3. Run `run.bat`. It creates `.venv`, checks Tkinter and required packages, and starts the application.
-4. Configure provider credentials in **Settings**. Credentials are handled by the existing credential store and must not be added to source files.
+Hybrid mode follows this order:
 
-Manual setup:
+| Order | Provider | Model behavior |
+| --- | --- | --- |
+| 1 | Arena.ai | Discovers models available to the configured key and tries them before moving on. |
+| 2 | Gemini | Discovers account models that support chat generation and falls back across them. |
+| 3 | Groq | Uses active chat models available to the account. |
+| 4 | OpenRouter | Tries catalog models; actual availability and billing depend on your account. |
+| 5 | Ollama (optional) | Used locally when configured and cloud providers are unavailable. |
+
+Providers without a configured key or enabled setting are skipped. Provider/model errors can trigger failover. User cancellation and safety refusals do not. Cloud providers may process prompts and attachments, and **some models may incur charges**. Review each provider's pricing and account limits before use. ULTRON does not provide a cost cap for provider billing. Choose Ollama when you want inference to remain local, subject to the selected model and local setup.
+
+Add keys in **Settings**. Supported environment-variable fallbacks are `ARENA_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, and `OPENROUTER_API_KEY`. Never put keys in source code, `config.json`, issue reports, or commits.
+
+## Install and run on Windows
+
+### Use the launcher
+
+1. Install Python 3.11 or newer with Tcl/Tk enabled.
+2. Clone or extract this repository to a writable directory.
+3. Run `run.bat`. It creates a virtual environment, checks the runtime and dependencies, then launches ULTRONLLM.
+4. Open **Settings** to add provider keys and configure the desired AI mode. To use local inference, install Ollama separately and select a model available on your machine.
+
+### Set up manually
+
+From PowerShell in the repository directory:
 
 ```powershell
 py -3 -m venv .venv
@@ -32,24 +50,59 @@ py -3 -m venv .venv
 .venv\Scripts\python main.py
 ```
 
-See [INSTALLATION.md](INSTALLATION.md) and [CONFIGURATION.md](CONFIGURATION.md).
+For installation details, see [INSTALLATION.md](INSTALLATION.md). For configuration and data locations, see [CONFIGURATION.md](CONFIGURATION.md).
 
-## Existing user data and compatibility
+## Security and privacy
 
-The Python import path remains `ultron.*`; it has not been renamed. Source runs continue to use the historical local `data/` location. The packaged Windows app uses `%LOCALAPPDATA%\ULTRONLLM`; its first-start migration copies legacy configuration, conversations, and restricted fallback secrets only when no newer destination copy exists, and leaves the old files in place. The existing configuration manager performs legacy key migration and preserves custom system prompts. New repository checkouts do not contain runtime `data/` artifacts: `.gitignore` excludes them so local configuration, conversation history, and logs are not shipped with source. Back up the `data/` directory before manually replacing an existing installation.
+ULTRON separates actions into `SAFE`, `CONFIRMATION_REQUIRED`, and `DENIED` permission levels. Confirmation-required actions need an explicit approval in the application; denied actions remain unavailable. A model response, prompt, or generated manifest cannot bypass these checks.
 
-## Automated Windows build
+Cloud requests are sent to the provider selected by the active mode and fallback chain. Use a local Ollama model if you do not want chat content sent to a cloud provider. Local storage is not a substitute for a device backup, and credential-manager protection depends on the host operating system and account.
 
-The GitHub Actions workflow `.github/workflows/autobuild.yml` builds unpack-and-run Windows x86 (32-bit) and x64 (64-bit) onedir bundles with PyInstaller. The bundles contain `portable.flag`, so no Python installation or setup wizard is needed: extract the zip to a writable folder and launch `ULTRONLLM.exe`. Config, conversations, logs, and fallback credential data stay in the bundle's `data/` folder; memory stays in `CDATA-AGI/` beside the executable. Copy the whole folder to move the portable profile. Credentials stored in Windows Credential Manager remain associated with the original Windows account. Successful builds are uploaded separately as `ULTRONLLM-Windows-x86` and `ULTRONLLM-Windows-x64` workflow artifacts. Builds without the portable marker default to `%LOCALAPPDATA%\ULTRONLLM` and safely migrate legacy data there. Source runs continue using repository-local `data/`.
+Read [SECURITY.md](SECURITY.md) for details on consent, downloads, command safeguards, local memory, and known limitations. ULTRON is not an operating-system sandbox and cannot guarantee protection from every malicious file, command, or action a user independently chooses to run.
+
+## User data and upgrades
+
+Source runs use the repository's local runtime data area. Packaged Windows builds normally use `%LOCALAPPDATA%\ULTRONLLM`; portable builds keep their profile beside the executable. The application can migrate legacy configuration, conversations, and fallback secrets when moving to a packaged installation. Migration leaves the original files in place.
+
+Back up your existing `data/` folder before replacing or upgrading an installation. Runtime configuration, logs, conversations, credential data, and SQLite databases are excluded from Git; do not add them to commits.
+
+## Windows build artifacts
+
+The GitHub Actions workflow at `.github/workflows/autobuild.yml` builds portable onedir bundles for Windows x86 and x64. It adds a `portable.flag` file and uploads each ZIP as a workflow artifact. To move a portable profile, copy the whole extracted application folder. Credentials held in Windows Credential Manager remain tied to the Windows account that saved them.
 
 ## Development and tests
 
+Install the application and development dependencies, then run the tests:
+
 ```powershell
-python -m pip install -r requirements.txt
-python -m pip install pytest
+python -m pip install -r requirements.txt -r requirements-dev.txt
 python -m pytest -q
 ```
 
-The full Tkinter/UI suite requires a working Tcl/Tk installation and a display. The headless-safe test subset can be run in environments without Tkinter by excluding the UI-dependent test modules. The current platform's test outcome is recorded in the change summary, not assumed here.
+The full UI suite requires Tcl/Tk and a usable display. In headless environments, the UI-dependent modules must be excluded; the workflow configuration shows the current headless-compatible test selection. Basic static checks include:
 
-See [ARCHITECTURE.md](ARCHITECTURE.md), [SECURITY.md](SECURITY.md), [AGENTS.md](AGENTS.md), [PACKAGE_DEVELOPMENT.md](PACKAGE_DEVELOPMENT.md), and [MEMORY_SYSTEM.md](MEMORY_SYSTEM.md) for the currently implemented foundations and their limits.
+```powershell
+ruff check ultron/core ultron/providers ultron/agents ultron/memory ultron/packages ultron/runtime.py ultron/runtime_paths.py
+python -m compileall -q main.py ultron
+```
+
+## Current scope
+
+The desktop app remains the primary application, and not every library module is integrated into normal chat:
+
+- `ultron.providers` contains provider/model registry primitives; live provider routing currently uses the established provider clients.
+- `ultron.agents` contains bounded agent/tool orchestration primitives; the legacy chat flow does not use them as an autonomous agent runtime.
+- `ultron.packages` provides metadata-first package-management primitives; it does not execute manifests or generated code.
+- The Memory Center stores user-approved retrievable notes locally. It does not train model weights, and notes are not automatically injected into chat prompts.
+
+These limits are stated explicitly so a module or interface is not mistaken for a finished product feature.
+
+## More documentation
+
+- [Architecture](ARCHITECTURE.md)
+- [Configuration](CONFIGURATION.md)
+- [Installation](INSTALLATION.md)
+- [Security](SECURITY.md)
+- [Agent instructions and repository conventions](AGENTS.md)
+- [Package development](PACKAGE_DEVELOPMENT.md)
+- [Memory system](MEMORY_SYSTEM.md)
