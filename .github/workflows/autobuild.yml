@@ -31,8 +31,8 @@ jobs:
         run: python -m pip install -r requirements.txt -r requirements-dev.txt
       - name: Static checks
         run: |
-          ruff check ultron/core ultron/providers ultron/agents ultron/memory ultron/packages ultron/runtime.py
-          bandit -q -r ultron/core ultron/providers ultron/agents ultron/memory ultron/packages ultron/runtime.py
+          ruff check ultron/core ultron/providers ultron/agents ultron/memory ultron/packages ultron/runtime.py ultron/runtime_paths.py
+          bandit -q -r ultron/core ultron/providers ultron/agents ultron/memory ultron/packages ultron/runtime.py ultron/runtime_paths.py
           python -m compileall -q main.py ultron
       - name: Run headless-compatible tests
         run: >-
@@ -89,6 +89,7 @@ jobs:
             --add-data "config.example.json;." `
             main.py
           Copy-Item README.md, INSTALLATION.md, CONFIGURATION.md, SECURITY.md, LICENSE -Destination dist/ULTRONLLM
+          New-Item -ItemType File -Force -Path dist/ULTRONLLM/portable.flag | Out-Null
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
           Compress-Archive -Path dist/ULTRONLLM -DestinationPath artifacts/ULTRONLLM-Windows-${{ matrix.architecture }}.zip -CompressionLevel Optimal
       - name: Upload Windows build artifact

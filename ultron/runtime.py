@@ -46,9 +46,9 @@ def migrate_legacy_data(
 ) -> tuple[str, ...]:
     """Copy legacy config/history/secrets only when target copies do not exist.
 
-    Source installations resolve to the same data directory and perform no work.
-    Frozen builds copy from the executable-adjacent ``data`` directory into the
-    user's ULTRONLLM LocalAppData folder. Existing target state always wins.
+    Source installations and portable bundles resolve to the same data directory
+    and perform no work. Non-portable frozen builds copy from the executable-adjacent
+    ``data`` directory into the user's ULTRONLLM LocalAppData folder. Existing target state always wins.
     The legacy files are left untouched as a recovery copy.
     """
     source = Path(source_dir) if source_dir is not None else LEGACY_DATA_DIR
