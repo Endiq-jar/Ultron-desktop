@@ -1100,7 +1100,7 @@ class UltronApp:
         self._render_chat_sidebar()
         self._render_active_conversation()
 
-    def _render_active_conversation(self) -> None:
+    def _render_active_conversation(self, *, last_message_attachments: list[Attachment] | None = None) -> None:
         c = COLORS
         conv = self.history.get_conversation(self.active_conv_id)
         if conv is None:
@@ -1136,10 +1136,11 @@ class UltronApp:
             ).pack(anchor="w", pady=(6, 0))
             return
 
-        for msg in conv.messages:
+        for message_index, msg in enumerate(conv.messages):
             self._append_message_bubble(
                 role=msg.role,
                 content=msg.content,
+                attachments=last_message_attachments if message_index == len(conv.messages) - 1 else None,
                 timestamp=format_timestamp_local(msg.timestamp),
                 provider_badge=msg.provider_badge,
                 model=msg.model,
@@ -1158,6 +1159,7 @@ class UltronApp:
         model: str = "",
         fallback_reason: str = "",
         is_error: bool = False,
+        attachments: list[Attachment] | None = None,
     ) -> tuple[tk.Text, tk.Label, tk.Label, tk.Frame]:
         c = COLORS
         container = self._chat_scroll.inner
@@ -1289,6 +1291,22 @@ class UltronApp:
             txt.configure(state=tk.DISABLED)
         txt.pack(fill=tk.X)
         self._auto_size_text(txt)
+        image_attachments = [item for item in (attachments or []) if item.kind == "image"]
+        if image_attachments:
+            image_paths = [item.path for item in image_attachments]
+            tk.Button(
+                card,
+                text=f"View attached images ({len(image_paths)})",
+                command=lambda ps=image_paths: self._open_image_gallery(ps),
+                bg=c["bg_elevated"],
+                fg=c["text_primary"],
+                activebackground=c["bg_hover"],
+                relief=tk.FLAT,
+                cursor="hand2",
+                font=FONTS["badge"],
+                padx=9,
+                pady=4,
+            ).pack(anchor="w", pady=(5, 0))
         proposals_host.pack(fill=tk.X, pady=(6, 0))
         if proposals or dl_artifacts:
             self._populate_proposal_cards(proposals_host, proposals, is_live=False, artifacts=dl_artifacts)
@@ -1318,6 +1336,11 @@ class UltronApp:
         h = min(max(1, min_height, approx_lines), 50)
         widget.configure(height=h)
         return h
+
+    def _open_image_gallery(self, paths: list[str], start_index: int = 0) -> None:
+        from .image_viewer import open_image_gallery
+
+        open_image_gallery(self.root, paths, start_index)
 
     def _copy_text_from_widget(self, widget: tk.Text) -> None:
         text = widget.get("1.0", "end-1c")
@@ -1436,6 +1459,11 @@ class UltronApp:
         except ActionSecurityError as exc:
             messagebox.showwarning("Save Blocked", str(exc), parent=self.root)
 
+    def _preview_staged_image(self, attachment_id: str) -> None:
+        images = [attachment for attachment in self._attached_files if attachment.kind == "image"]
+        selected = next((index for index, attachment in enumerate(images) if attachment.id == attachment_id), 0)
+        self._open_image_gallery([attachment.path for attachment in images], selected)
+
     def _render_attachment_chip(self) -> None:
         c = COLORS
         for w in self._attach_chip_bar.winfo_children():
@@ -1457,6 +1485,8 @@ class UltronApp:
             chip.pack(side=tk.LEFT, padx=(0, 6), pady=2)
             tag = att.kind.upper()
             tk.Label(chip, text=f"{tag}: {att.name} ({att.display_size}{trunc})", bg=c["bg_elevated"], fg=c["text_primary"], font=FONTS["badge"]).pack(side=tk.LEFT, padx=(0, 5))
+            if att.kind == "image":
+                tk.Button(chip, text="Preview", command=lambda aid=att.id: self._preview_staged_image(aid), bg=c["bg_elevated"], fg=c["local"], relief=tk.FLAT, bd=0, cursor="hand2", font=FONTS["badge"]).pack(side=tk.LEFT, padx=(0, 4))
             tk.Button(
                 chip,
                 text="×",
@@ -1851,12 +1881,13 @@ class UltronApp:
 
         # Re-render if this was the first message (removes empty state card)
         if len(conv.messages) == 1:
-            self._render_active_conversation()
+            self._render_active_conversation(last_message_attachments=attached_list)
         else:
             self._append_message_bubble(
                 role="user",
                 content=msg.content,
                 timestamp=format_timestamp_local(msg.timestamp),
+                attachments=attached_list,
             )
         self._render_chat_sidebar()
 

@@ -8,9 +8,9 @@ This tracker records repository-backed work only. “Complete” means implement
 
 ## Counts
 
-- **Identified tasks:** 26
+- **Identified tasks:** 27
 - **Completed and verified:** 20
-- **In progress:** 0
+- **In progress:** 1
 - **Remaining:** 5
 - **Blocked by environment/platform:** 1
 
@@ -44,15 +44,16 @@ This tracker records repository-backed work only. “Complete” means implement
 | A24 | Review/stage/commit | Complete | Committed the local implementation as `90bf167`, merged the concurrently advanced remote branch as `6ca6841`, and pushed the current branch. Local runtime files remain preserved; the supplied UI concept image is explicitly labeled as a mockup and included. |
 | A25 | Tagged specialist-agent discovery and tool health check | Complete | Added domain-tagged specialist profiles that are registered only when real tools exist; connected the chat SAFE-sequence coordinator to specialist selection. `ToolHealthChecker` inspects registrations without invoking handlers. Agent tests and selected lint/security checks pass; latest GitHub Actions run succeeded. |
 | A26 | Bounded ZIP archive creation and extraction | Complete | Added confirmation-gated ZIP helpers and exposed `create_zip_archive` / `extract_zip_archive` as ULTRON chat approval cards. Sensitive-path and symlink rejection, traversal/special-file/duplicate-name checks, Windows-safe paths, 2,000-entry and 512 MiB bounds, compression-ratio limits, exclusive no-overwrite publication, and extraction rollback are covered by 15 archive/action integration tests. |
+| A27 | Rich code and image attachment rendering | In progress | Added language detection, lexical highlighting, numbered/selectable/foldable code panels with copy/save/static-validate/wrap controls, plus a local-only Pillow gallery for staged and just-sent image attachments. Four pure code-rendering tests pass. Remaining: generated-code execution (disabled until real OS sandboxing exists), full language/format/IDE support, image clipboard/crop/annotation/comparison/drag-drop, animation/AVIF, and durable attachment rendering in restored history. Math/video/diagram/interactive-component/specialized-card renderers are not implemented by this item; Pillow/Tk UI behavior also needs target-platform verification. |
 
 ## Latest validation
 
-- `pytest`: **183 passed** in the broad headless-compatible selection locally (including 15 ZIP helper and chat integration tests).
-- GitHub Actions run `50094619928` for commit `47fcc7b`: quality/headless tests and Windows x86/x64 test/build/package jobs passed for the archive helper implementation. The later chat-action integration has not yet been run through CI. The workflow emitted a non-failing Node.js 20 action deprecation warning.
+- `pytest`: **187 passed** in the broad headless-compatible selection locally (including 15 ZIP and 4 code-rendering tests).
+- GitHub Actions run `50094619928` for commit `47fcc7b`: quality/headless tests and Windows x86/x64 test/build/package jobs passed for the archive helper implementation. Subsequent chat-action and renderer changes have not yet been run through CI. The workflow emitted a non-failing Node.js 20 action deprecation warning.
 - Excluded files: `test_app_smoke.py`, `test_bugfixes_v261.py`, `test_coding_agent.py`, `test_file_io_and_consent.py`, `test_openrouter_and_routing.py`, `test_pc_power_and_multiaction.py`, `test_v21_features.py`.
-- `ruff`: previously passed on workflow-selected source modules; also passed on `ultron/archive_tools.py` and `tests/test_archive_tools.py`.
-- `bandit`: previously passed on workflow-selected modules; also passed on `ultron/archive_tools.py`.
-- `python -m compileall -q main.py ultron tests`: previously passed; compileall also passed for the new archive module and tests.
+- `ruff`: passed on `ultron/code_rendering.py`, `ultron/markdown_renderer.py`, `ultron/image_viewer.py`, and new code-rendering tests. The app check passed with pre-existing `BLE001`, `RUF100`, `SIM102`, and `S110` findings ignored.
+- `bandit`: passed on the code-rendering and image-viewer modules; XML validation explicitly rejects DOCTYPE/external entities.
+- `python -m compileall -q main.py ultron tests`: passed.
 - `git -c core.whitespace=cr-at-eol diff --check`: passed.
 - No Windows UI, Task Scheduler, Tesseract, or Playwright browser was available for live end-to-end verification.
 

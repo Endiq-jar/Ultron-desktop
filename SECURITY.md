@@ -22,6 +22,10 @@ Reminders and public-page watches are stored in a local SQLite database with res
 
 Optional Playwright rendering uses a fresh browser context without the user's profile, cookies, saved passwords, or permissions. It validates public HTTP(S) destinations for navigation and routed requests, blocks downloads and image/media/font resources, and supports inspection or following a visible link only. It does not fill forms or submit transactions. Rendered page text is untrusted. Existing configuration, conversations, logs, credentials, and new database files belong to the local runtime data area and are excluded from Git. Back up the local `data/` directory before upgrades.
 
+## Rendered code and image attachments
+
+AI-generated code blocks are displayed and can be copied, saved, folded, and statically validated, but the renderer does not execute them. Python execution, JavaScript preview, and arbitrary terminal commands are not implicitly run from Markdown; user-requested commands must continue through the existing explicit action/consent policy. This avoids treating model output as trusted code when the app has no OS-level disposable sandbox. Image previews open only user-selected local attachments; the viewer does not fetch Markdown image URLs or load a browser profile. Pillow is optional and preview features degrade gracefully when unavailable.
+
 ## Archive safeguards
 
 ZIP creation and extraction are exposed as confirmation-required ULTRON action cards. The helpers independently require confirmation, reject sensitive paths and symbolic links, refuse existing destinations, and bound archives to 2,000 entries and 512 MiB uncompressed. Extraction rejects traversal paths, duplicate/case-colliding entries, symlinks, special files, Windows-unsafe names, encrypted entries, and excessive compression ratios; a failed extraction rolls back its newly-created destination directory. These checks reduce common archive hazards but do not constitute malware scanning or an operating-system sandbox.
