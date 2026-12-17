@@ -32,8 +32,9 @@ def test_history_restores_image_reference_without_storing_image_bytes(tmp_path: 
 
     raw_json = (data_dir / "conversations.json").read_text(encoding="utf-8")
     assert image.name in raw_json
-    assert str(image) in raw_json
     assert image_bytes.decode() not in raw_json
+    saved = json.loads(raw_json)
+    assert saved[0]["messages"][0]["attachments"][0]["path"] == str(image)
 
     restored = HistoryManager(data_dir).get_conversation(conversation.id)
     assert restored is not None

@@ -68,27 +68,15 @@ jobs:
       - name: Install application dependencies
         run: python -m pip install -r requirements.txt -r requirements-dev.txt
       - name: Run headless-compatible tests on Windows
-        shell: pwsh
-        run: |
-          $testArgs = @(
-            "-m", "pytest", "-q",
-            "--ignore=tests/test_app_smoke.py",
-            "--ignore=tests/test_bugfixes_v261.py",
-            "--ignore=tests/test_coding_agent.py",
-            "--ignore=tests/test_file_io_and_consent.py",
-            "--ignore=tests/test_openrouter_and_routing.py",
-            "--ignore=tests/test_pc_power_and_multiaction.py",
-            "--ignore=tests/test_v21_features.py"
-          )
-          $testOutput = & python @testArgs 2>&1
-          $testExitCode = $LASTEXITCODE
-          if ($testExitCode -ne 0) {
-            $details = ($testOutput | Out-String)
-            $details = $details.Substring([Math]::Max(0, $details.Length - 8000))
-            $details = $details.Replace("%", "%25").Replace("`r", "%0D").Replace("`n", "%0A").Replace(":", "%3A").Replace(",", "%2C")
-            Write-Output "::error title=Windows pytest failure::$details"
-          }
-          exit $testExitCode
+        run: >-
+          python -m pytest -q
+          --ignore=tests/test_app_smoke.py
+          --ignore=tests/test_bugfixes_v261.py
+          --ignore=tests/test_coding_agent.py
+          --ignore=tests/test_file_io_and_consent.py
+          --ignore=tests/test_openrouter_and_routing.py
+          --ignore=tests/test_pc_power_and_multiaction.py
+          --ignore=tests/test_v21_features.py
       - name: Install PyInstaller
         run: python -m pip install "pyinstaller>=6.10,<7"
       - name: Build Windows application bundle
