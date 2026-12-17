@@ -7,7 +7,7 @@ ULTRONLLM is the continued development of the existing ULTRON Windows desktop as
 ## What works today
 
 - Tkinter desktop UI with Home, Chat, PC Status, Applications, File Search, Command Center, AI Providers, Settings, and About views.
-- Gemini, Groq, OpenRouter, and Ollama clients with hybrid routing in the order Gemini eligible models → active Groq chat models → verified OpenRouter `:free` models → local Ollama. Provider credentials are stored in the secure credential store; Groq model availability and quotas follow the user's Groq account. Paid Claude requests remain a separate coding route.
+- Arena.ai, Gemini, Groq, OpenRouter, and Ollama clients with hybrid routing in the order Arena.ai account models → Gemini account models → active Groq chat models → OpenRouter account models → optional local Ollama. Paid model use may incur provider charges. Provider credentials are stored in secure credential storage; model availability and quotas follow each account. Paid Claude requests remain a separate coding route.
 - Existing file attachments and downloads, conversation history, credential storage, command routing, and Windows action controls.
 - Independent Windows permission tiers (`SAFE`, `CONFIRMATION_REQUIRED`, `DENIED`). Model responses do not bypass Python-side validation and consent cards.
 - New provider/model registry primitives in `ultron.providers`: adapter-supplied model discovery and health, capability matching, and an explicit free-only default that excludes unknown/paid models.

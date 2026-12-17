@@ -8,7 +8,7 @@ Storage backend priority:
 3. Fallback: owner-only (``0600`` on POSIX) JSON secrets file in ``data/.secrets.json``
    (excluded from git via ``.gitignore``; never placed inside ``config.json``).
 
-Environment variables ``GEMINI_API_KEY``, ``GROQ_API_KEY``, and ``OPENROUTER_API_KEY``
+Environment variables ``ARENA_API_KEY``, ``GEMINI_API_KEY``, ``GROQ_API_KEY``, and ``OPENROUTER_API_KEY``
 are honored as read fallbacks when no key is explicitly saved in the credential store.
 """
 
@@ -23,7 +23,11 @@ from pathlib import Path
 
 from . import DATA_DIR
 from .exceptions import CredentialError
-from .logger import get_logger, register_secret_for_redaction, unregister_secret_for_redaction
+from .logger import (
+    get_logger,
+    register_secret_for_redaction,
+    unregister_secret_for_redaction,
+)
 
 logger = get_logger("credentials")
 
@@ -34,6 +38,8 @@ KEY_OPENROUTER_API = "openrouter_api_key"
 ENV_OPENROUTER_API = "OPENROUTER_API_KEY"
 KEY_GROQ_API = "groq_api_key"
 ENV_GROQ_API = "GROQ_API_KEY"
+KEY_ARENA_API = "arena_api_key"
+ENV_ARENA_API = "ARENA_API_KEY"
 
 
 class _Win32CredentialBackend:
@@ -353,6 +359,17 @@ class CredentialStore:
         if previous:
             unregister_secret_for_redaction(previous)
         logger.info("Cleared credential '%s'.", name)
+
+    def get_arena_api_key(self) -> str:
+        """Convenience accessor for the Arena.ai API key."""
+        return self.get_secret(KEY_ARENA_API, env_var=ENV_ARENA_API)
+
+    def set_arena_api_key(self, api_key: str) -> str:
+        """Store Arena.ai key in OS credential storage or the protected fallback."""
+        return self.set_secret(KEY_ARENA_API, api_key)
+
+    def delete_arena_api_key(self) -> None:
+        self.delete_secret(KEY_ARENA_API)
 
     def get_gemini_api_key(self) -> str:
         """Convenience accessor for the Gemini API key."""

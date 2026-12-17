@@ -166,6 +166,7 @@ class UltronApp:
         self._closing = False
         self._queue_after_id: str | None = None
         self._pulse_after_id: str | None = None
+        self._page_transition_after_id: str | None = None
         self._active_threads: list[threading.Thread] = []
 
         # Cancellation events for active AI / search workers
@@ -191,8 +192,10 @@ class UltronApp:
 
         # Page container & nav button references
         self._pages: dict[str, tk.Frame] = {}
+        self._page_builders: dict[str, Any] = {}
         self._nav_buttons: dict[str, tk.Button] = {}
         self._current_page = ""
+        self._chat_history_visible = False
 
         # Shared Tk variables for Settings
         self._var_ai_mode = tk.StringVar()
@@ -211,6 +214,7 @@ class UltronApp:
         self._var_claude_haiku_model = tk.StringVar()
         self._var_coding_prefer_cli = tk.BooleanVar(value=True)
         self._var_stream = tk.BooleanVar()
+        self._var_arena_key = tk.StringVar()
         self._var_gemini_key = tk.StringVar()
         self._var_show_key = tk.BooleanVar(value=False)
         self._var_gemini_model = tk.StringVar()
@@ -245,8 +249,9 @@ class UltronApp:
     def _configure_window(self) -> None:
         self.root.title(f"{APP_NAME} — {APP_TAGLINE}")
         self.root.configure(bg=COLORS["bg_root"])
-        self.root.geometry("1220x780")
-        self.root.minsize(960, 640)
+        self.root.geometry("1024x680")
+        # Fit common 800x600-era displays while keeping the main chat usable.
+        self.root.minsize(800, 540)
 
         # Load application window icon safely
         icon_png = ASSETS_DIR / "ultron_icon.png"
@@ -271,7 +276,7 @@ class UltronApp:
         sidebar = tk.Frame(
             self.shell,
             bg=c["bg_sidebar"],
-            width=224,
+            width=184,
             highlightthickness=1,
             highlightbackground=c["border"],
         )
@@ -295,7 +300,7 @@ class UltronApp:
         brand_text = tk.Frame(brand_frame, bg=c["bg_sidebar"])
         brand_text.pack(side=tk.LEFT, fill=tk.X)
         tk.Label(brand_text, text=APP_NAME, bg=c["bg_sidebar"], fg=c["text_primary"], font=FONTS["brand"]).pack(anchor="w")
-        tk.Label(brand_text, text=f"Created by {APP_CREATOR}", bg=c["bg_sidebar"], fg=c["accent_hover"], font=FONTS["badge"]).pack(anchor="w")
+        tk.Label(brand_text, text="Windows AI Assistant", bg=c["bg_sidebar"], fg=c["accent_hover"], font=FONTS["badge"]).pack(anchor="w")
 
         tk.Frame(sidebar, bg=c["border"], height=1).pack(fill=tk.X, padx=14, pady=(0, 10))
 
@@ -398,23 +403,35 @@ class UltronApp:
         self.content_area = tk.Frame(main_col, bg=c["bg_root"])
         self.content_area.pack(fill=tk.BOTH, expand=True)
 
-        # Build all 9 views cleanly
+        # Keep startup light: build the first screen and chat, then construct the
+        # less frequently used screens only when the user opens them.
+        self._page_builders = {
+            "status": self._build_status_page,
+            "apps": self._build_apps_page,
+            "files": self._build_files_page,
+            "commands": self._build_commands_page,
+            "providers": self._build_providers_page,
+            "memory": self._build_memory_page,
+            "about": self._build_about_page,
+        }
         self._build_home_page()
         self._build_chat_page()
-        self._build_status_page()
-        self._build_apps_page()
-        self._build_files_page()
-        self._build_commands_page()
-        self._build_providers_page()
+        # Settings is built at startup because saved values populate its editor widgets.
         self._build_settings_page()
-        self._build_memory_page()
-        self._build_about_page()
 
     def show_page(self, page_key: str) -> None:
+        if page_key not in self._pages:
+            builder = self._page_builders.pop(page_key, None)
+            if builder is not None:
+                builder()
         if page_key not in self._pages:
             return
         # Guard against silently losing a typed-but-unsaved Gemini API key when leaving Settings
         if self._current_page == "settings" and page_key != "settings":
+            if self._var_arena_key.get().strip() and messagebox.askyesno(
+                "Unsaved Arena.ai API Key", "Save this key securely before leaving Settings?", parent=self.root
+            ):
+                self._save_arena_key_clicked()
             if self._var_gemini_key.get().strip():
                 if messagebox.askyesno(
                     "Unsaved Gemini API Key",
@@ -437,9 +454,46 @@ class UltronApp:
                 ):
                     self._save_groq_key_only_clicked()
         c = COLORS
-        for k, frame in self._pages.items():
-            frame.pack_forget()
-        self._pages[page_key].pack(fill=tk.BOTH, expand=True)
+        transition_was_running = self._page_transition_after_id is not None
+        if self._page_transition_after_id is not None:
+            try:
+                self.root.after_cancel(self._page_transition_after_id)
+            except tk.TclError:
+                pass
+            self._page_transition_after_id = None
+
+        previous_page = self._current_page
+        for frame in self._pages.values():
+            frame.place_forget()
+        target_frame = self._pages[page_key]
+        can_animate = (
+            not transition_was_running
+            and previous_page in self._pages
+            and previous_page != page_key
+            and self.content_area.winfo_width() >= 500
+        )
+        if can_animate:
+            old_frame = self._pages[previous_page]
+            old_frame.place(x=0, y=0, relwidth=1, relheight=1)
+            target_frame.place(x=20, y=0, relwidth=1, relheight=1)
+            target_frame.lift()
+
+            def _slide(step: int = 0) -> None:
+                if self._closing or step >= 6:
+                    old_frame.place_forget()
+                    target_frame.place_configure(x=0, y=0, relwidth=1, relheight=1)
+                    self._page_transition_after_id = None
+                    return
+                progress = step / 5
+                eased = 1 - (1 - progress) ** 3
+                offset = round(20 * eased)
+                old_frame.place_configure(x=-offset)
+                target_frame.place_configure(x=20 - offset)
+                self._page_transition_after_id = self.root.after(16, lambda: _slide(step + 1))
+
+            _slide()
+        else:
+            target_frame.place(x=0, y=0, relwidth=1, relheight=1)
         self._current_page = page_key
 
         for k, btn in self._nav_buttons.items():
@@ -667,12 +721,12 @@ class UltronApp:
         or_ready = cfg.openrouter_enabled and self.config_manager.credentials.has_openrouter_api_key()
         provider_hint = (
             f" | Groq: {'Ready' if groq_ready else 'No Key'}"
-            f" | OpenRouter Free: {'Ready' if or_ready else 'No Key'}"
+            f" | OpenRouter: {'Ready' if or_ready else 'No Key'}"
         )
         mode_desc = {
-            AI_MODE_HYBRID: f"Gemini models → Groq models → OpenRouter Free models → Ollama Local.{provider_hint}",
-            AI_MODE_GEMINI: "Smart FREE-tier Gemini routing by task (text, reasoning, coding, image, video, audio).",
-            AI_MODE_OPENROUTER: "Strictly :free / openrouter/free models routed by task ($0 cost).",
+            AI_MODE_HYBRID: f"Arena.ai → Gemini → Groq → OpenRouter models → optional Ollama Local.{provider_hint}",
+            AI_MODE_GEMINI: "Gemini account models routed by task; model pricing depends on your account.",
+            AI_MODE_OPENROUTER: "OpenRouter account models routed by task; paid models may incur charges.",
             AI_MODE_OLLAMA: "Processes everything privately on your local Ollama instance.",
         }
         self._home_mode_sub.configure(text=mode_desc.get(cfg.ai_mode, ""))
@@ -745,11 +799,12 @@ class UltronApp:
         conv_panel = tk.Frame(
             page,
             bg=c["bg_sidebar"],
-            width=230,
+            width=190,
             highlightthickness=1,
             highlightbackground=c["border"],
         )
-        conv_panel.pack(side=tk.LEFT, fill=tk.Y)
+        # Keep history collapsed by default to maximize the chat width on small displays.
+        self._chat_history_panel = conv_panel
         conv_panel.pack_propagate(False)
 
         cp_top = tk.Frame(conv_panel, bg=c["bg_sidebar"], padx=10, pady=10)
@@ -761,6 +816,7 @@ class UltronApp:
 
         # Right main chat column
         chat_col = tk.Frame(page, bg=c["bg_root"])
+        self._chat_col = chat_col
         chat_col.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
         # Toolbar above messages
@@ -778,7 +834,20 @@ class UltronApp:
         self._chat_status_lbl = tk.Label(toolbar, text="", bg=c["bg_header"], fg=c["text_secondary"], font=FONTS["small"])
         self._chat_status_lbl.pack(side=tk.LEFT, padx=14)
 
-        make_button(toolbar, "Clear Chat", self._clear_active_conversation, variant="danger", padx=10, pady=4).pack(side=tk.RIGHT)
+        make_button(toolbar, "Clear", self._clear_active_conversation, variant="danger", padx=9, pady=4).pack(side=tk.RIGHT)
+        self._btn_chat_history = make_button(
+            toolbar,
+            "Chats",
+            self._toggle_chat_history,
+            variant="secondary",
+            padx=9,
+            pady=4,
+        )
+        self._btn_chat_history.pack(side=tk.RIGHT, padx=(0, 6))
+        make_button(toolbar, "+ New", self._new_conversation, variant="secondary", padx=9, pady=4).pack(
+            side=tk.RIGHT,
+            padx=(0, 6),
+        )
 
         # Scrollable messages view
         self._chat_scroll = ScrollableFrame(chat_col, bg=c["bg_root"])
@@ -807,7 +876,7 @@ class UltronApp:
         self._composer_provider_lbl.pack(side=tk.RIGHT, padx=(8, 0))
         make_button(
             hint_row,
-            "+ Attach File(s)",
+            "Attach",
             self._attach_text_file_clicked,
             variant="secondary",
             padx=9,
@@ -827,9 +896,9 @@ class UltronApp:
             values=[TASK_LABELS[k] for k in VALID_TASK_TYPES],
             state="readonly",
             style="Ultron.TCombobox",
-            width=12,
+            width=10,
         )
-        self._cb_chat_task.pack(side=tk.LEFT, padx=(0, 10))
+        self._cb_chat_task.pack(side=tk.LEFT, padx=(0, 8))
         self._btn_chat_thinking = make_button(
             hint_row,
             "Think deeper: Off",
@@ -842,7 +911,7 @@ class UltronApp:
         self._btn_chat_thinking.pack(side=tk.LEFT, padx=(0, 10))
         tk.Label(
             hint_row,
-            text="Enter: send  |  Shift+Enter: newline",
+            text="Enter to send",
             bg=c["bg_header"],
             fg=c["text_muted"],
             font=FONTS["badge"],
@@ -895,6 +964,17 @@ class UltronApp:
             text=("Deeper reasoning enabled for the next reply." if enabled else "Standard response mode."),
             fg=COLORS["accent"] if enabled else COLORS["text_secondary"],
         )
+
+    def _toggle_chat_history(self) -> None:
+        """Show/hide conversation history without permanently shrinking the chat area."""
+        if self._chat_history_visible:
+            self._chat_history_panel.pack_forget()
+            self._chat_history_visible = False
+            self._btn_chat_history.configure(text="Chats")
+            return
+        self._chat_history_panel.pack(side=tk.LEFT, fill=tk.Y, before=self._chat_col)
+        self._chat_history_visible = True
+        self._btn_chat_history.configure(text="Hide Chats")
 
     def _on_chat_enter(self, event: tk.Event):
         # Allow Shift+Return to insert newline naturally
@@ -2594,12 +2674,12 @@ class UltronApp:
             variant="secondary", padx=14, pady=6,
         ).pack(side=tk.LEFT)
 
-        # OpenRouter Free card
+        # OpenRouter account-model card
         or_card = make_card(body, border_color=c["border_strong"])
         or_card.pack(fill=tk.X, pady=(0, 14))
         orh = tk.Frame(or_card, bg=c["bg_card"])
         orh.pack(fill=tk.X)
-        tk.Label(orh, text="OpenRouter  —  Free Models Only (:free)", bg=c["bg_card"], fg=c["text_primary"], font=FONTS["heading"]).pack(side=tk.LEFT)
+        tk.Label(orh, text="OpenRouter — Account Models",  bg=c["bg_card"], fg=c["text_primary"], font=FONTS["heading"]).pack(side=tk.LEFT)
         self._prov_or_badge = make_badge(orh, "UNKNOWN", "muted")
         self._prov_or_badge.pack(side=tk.RIGHT)
         self._prov_or_info = tk.Label(or_card, text="", bg=c["bg_card"], fg=c["text_secondary"], font=FONTS["body"], justify="left", wraplength=760)
@@ -2607,7 +2687,7 @@ class UltronApp:
         orb = tk.Frame(or_card, bg=c["bg_card"])
         orb.pack(anchor="w")
         make_button(orb, "Test OpenRouter Connection", self._test_openrouter_clicked, variant="primary", padx=14, pady=6).pack(side=tk.LEFT, padx=(0, 8))
-        make_button(orb, "Fetch Free Models", self._fetch_openrouter_models_clicked, variant="secondary", padx=14, pady=6).pack(side=tk.LEFT, padx=(0, 8))
+        make_button(orb, "Fetch Account Models", self._fetch_openrouter_models_clicked, variant="secondary", padx=14, pady=6).pack(side=tk.LEFT, padx=(0, 8))
         make_button(orb, "Configure in Settings", lambda: self.show_page("settings"), variant="secondary", padx=14, pady=6).pack(side=tk.LEFT)
 
         # Ollama card
@@ -2632,7 +2712,7 @@ class UltronApp:
         tk.Label(cmp_card, text="GEMINI  VS  GROQ  VS  OPENROUTER FREE  VS  OLLAMA LOCAL  VS  HYBRID", bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"]).pack(anchor="w", pady=(0, 10))
         rows = [
             ("Internet Required", "Gemini: Yes  |  Ollama: No (100% offline)  |  Hybrid: Falls back offline automatically"),
-            ("Data Privacy", "Cloud fallback sends prompts to Gemini, Groq, then OpenRouter; Ollama keeps inference local when reached."),
+            ("Data Privacy", "Cloud fallback sends prompts to Arena.ai, Gemini, Groq, then OpenRouter; paid models may incur charges. Ollama keeps inference local when reached."),
             ("Hardware Load", "Gemini: Minimal local RAM/CPU  |  Ollama: Uses PC RAM / GPU  |  Hybrid: Fast cloud with local safety net"),
             ("Cost", "Gemini: Free tier & paid tiers  |  Ollama: Free & local  |  Hybrid: Best of both"),
         ]
@@ -2850,6 +2930,22 @@ class UltronApp:
             font=FONTS["small_bold"],
         ).pack(side=tk.LEFT, anchor="w")
 
+        # Arena.ai credential card — credentials never enter config.json.
+        arena_card = make_card(body)
+        arena_card.pack(fill=tk.X, pady=(0, 14))
+        tk.Label(arena_card, text="ARENA.AI — PRIMARY CLOUD PROVIDER", bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"]).pack(anchor="w", pady=(0, 8))
+        self._lbl_arena_key_status = tk.Label(arena_card, text="", bg=c["bg_card"], fg=c["text_secondary"], font=FONTS["small"])
+        self._lbl_arena_key_status.pack(anchor="w", pady=(0, 8))
+        arena_key_row = tk.Frame(arena_card, bg=c["bg_card"])
+        arena_key_row.pack(fill=tk.X, pady=(0, 8))
+        tk.Label(arena_key_row, text="Arena.ai API Key", width=22, anchor="w", bg=c["bg_card"], fg=c["text_primary"], font=FONTS["small_bold"]).pack(side=tk.LEFT)
+        self._entry_arena_key = make_entry(arena_key_row, textvariable=self._var_arena_key, show="•")
+        self._entry_arena_key.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8), ipady=5)
+        self._entry_arena_key.bind("<Return>", lambda _e: self._save_arena_key_clicked())
+        make_button(arena_key_row, "Save Key", self._save_arena_key_clicked, variant="primary", padx=12, pady=5).pack(side=tk.LEFT, padx=(0, 6))
+        make_button(arena_key_row, "Clear Key", self._clear_arena_key_clicked, variant="danger", padx=10, pady=5).pack(side=tk.LEFT)
+        tk.Label(arena_card, text="Hybrid order: Arena.ai account models → Gemini → Groq → OpenRouter → optional local Ollama. Paid models may incur provider charges; check each account's pricing.", bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"], wraplength=760, justify="left").pack(anchor="w")
+
         # Gemini Settings Card
         gem_card = make_card(body)
         gem_card.pack(fill=tk.X, pady=(0, 14))
@@ -2890,7 +2986,7 @@ class UltronApp:
             width=30,
         )
         self._cb_gemini_model.pack(side=tk.LEFT, padx=(0, 8))
-        make_button(gm_row, "Fetch Free Models", self._fetch_gemini_models_clicked, variant="secondary", padx=12, pady=5).pack(side=tk.LEFT, padx=(0, 6))
+        make_button(gm_row, "Fetch Account Models", self._fetch_gemini_models_clicked, variant="secondary", padx=12, pady=5).pack(side=tk.LEFT, padx=(0, 6))
         make_button(gm_row, "Test Gemini Connection", self._test_gemini_clicked, variant="primary", padx=12, pady=5).pack(side=tk.LEFT)
 
         self._lbl_gemini_test = tk.Label(gem_card, text="", bg=c["bg_card"], fg=c["text_secondary"], font=FONTS["small"], wraplength=740, justify="left")
@@ -2931,8 +3027,7 @@ class UltronApp:
         ).pack(side=tk.LEFT)
         tk.Label(
             groq_card,
-            text="Hybrid order: Gemini models → Groq active chat models → OpenRouter :free models → Ollama. "
-                 "Check Groq account limits and billing; active models and quotas are controlled by Groq.",
+            text="Hybrid order: Arena.ai → Gemini → Groq → OpenRouter account models → optional Ollama. Paid models may incur charges; check provider pricing and account limits.",
             bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"],
             wraplength=760, justify="left",
         ).pack(anchor="w", pady=(0, 8))
@@ -2945,7 +3040,7 @@ class UltronApp:
         # OpenRouter Free Settings Card
         or_card = make_card(body)
         or_card.pack(fill=tk.X, pady=(0, 14))
-        tk.Label(or_card, text="OPENROUTER — FREE MODELS ONLY ($0)", bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"]).pack(anchor="w", pady=(0, 8))
+        tk.Label(or_card, text="OPENROUTER — ACCOUNT MODELS", bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"]).pack(anchor="w", pady=(0, 8))
 
         self._lbl_or_key_status = tk.Label(or_card, text="", bg=c["bg_card"], fg=c["text_secondary"], font=FONTS["small"])
         self._lbl_or_key_status.pack(anchor="w", pady=(0, 8))
@@ -2963,7 +3058,7 @@ class UltronApp:
 
         tk.Label(
             or_card,
-            text="Strictly routes to 'openrouter/free' or ':free' ($0) models only — never paid models. Leave blank when saving other settings to keep your stored key unchanged.",
+            text="Automatic routing can try every OpenRouter model available to your account. Some models are paid and may incur charges. Leave blank when saving other settings to keep your stored key unchanged.",
             bg=c["bg_card"],
             fg=c["text_muted"],
             font=FONTS["badge"],
@@ -2973,7 +3068,7 @@ class UltronApp:
 
         orm_row = tk.Frame(or_card, bg=c["bg_card"])
         orm_row.pack(fill=tk.X, pady=(0, 10))
-        tk.Label(orm_row, text="OpenRouter Free Model", width=22, anchor="w", bg=c["bg_card"], fg=c["text_primary"], font=FONTS["small_bold"]).pack(side=tk.LEFT)
+        tk.Label(orm_row, text="OpenRouter Model", width=22, anchor="w", bg=c["bg_card"], fg=c["text_primary"], font=FONTS["small_bold"]).pack(side=tk.LEFT)
         self._cb_openrouter_model = ttk.Combobox(
             orm_row,
             textvariable=self._var_openrouter_model,
@@ -2982,7 +3077,7 @@ class UltronApp:
             width=36,
         )
         self._cb_openrouter_model.pack(side=tk.LEFT, padx=(0, 8))
-        make_button(orm_row, "Fetch Free Models", self._fetch_openrouter_models_clicked, variant="secondary", padx=12, pady=5).pack(side=tk.LEFT, padx=(0, 6))
+        make_button(orm_row, "Fetch Account Models", self._fetch_openrouter_models_clicked, variant="secondary", padx=12, pady=5).pack(side=tk.LEFT, padx=(0, 6))
         make_button(orm_row, "Test OpenRouter", self._test_openrouter_clicked, variant="primary", padx=12, pady=5).pack(side=tk.LEFT)
 
         self._lbl_or_test = tk.Label(or_card, text="", bg=c["bg_card"], fg=c["text_secondary"], font=FONTS["small"], wraplength=740, justify="left")
@@ -2994,7 +3089,7 @@ class UltronApp:
         tk.Label(cod_card, text="CODING CONFIG — CLAUDE CODE (OPENROUTER)", bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"]).pack(anchor="w", pady=(0, 6))
         tk.Label(
             cod_card,
-            text="General chat stays FREE-only. Optionally switch coding requests to Claude Code below (uses paid Anthropic models via your saved OpenRouter key).",
+            text="Cloud model selection follows provider/account availability and may incur charges. Optionally switch coding requests to Claude Code below (uses paid Anthropic models via your saved OpenRouter key).",
             bg=c["bg_card"],
             fg=c["text_secondary"],
             font=FONTS["small"],
@@ -3159,6 +3254,7 @@ class UltronApp:
         self._var_claude_haiku_model.set(cfg.claude_haiku_model)
         self._var_coding_prefer_cli.set(cfg.coding_prefer_cli)
         self._var_stream.set(cfg.stream_responses)
+        self._var_arena_key.set("")
         self._var_gemini_key.set("")
         self._var_gemini_model.set(cfg.gemini_model)
         self._var_openrouter_key.set("")
@@ -3175,6 +3271,12 @@ class UltronApp:
         self._refresh_key_status_label()
 
     def _refresh_key_status_label(self) -> None:
+        if hasattr(self, "_lbl_arena_key_status"):
+            configured = bool(self.config_manager.get_arena_api_key())
+            self._lbl_arena_key_status.configure(
+                text="Status: Arena.ai key configured; input is blank for safety." if configured else "Status: No Arena.ai key configured.",
+                fg=COLORS["ok"] if configured else COLORS["warn"],
+            )
         src = self.config_manager.credentials.get_gemini_key_source()
         if self.config_manager.credentials.has_gemini_api_key():
             self._lbl_key_status.configure(
@@ -3210,6 +3312,31 @@ class UltronApp:
                     text=f"Status: No OpenRouter API key configured. ({osrc})",
                     fg=COLORS["warn"],
                 )
+
+    def _save_arena_key_clicked(self) -> bool:
+        key = self._var_arena_key.get().strip()
+        if not key:
+            self._lbl_arena_key_status.configure(text="Enter an Arena.ai API key first.", fg=COLORS["warn"])
+            return False
+        try:
+            backend = self.config_manager.set_arena_api_key(key)
+            if self.config_manager.get_arena_api_key() != key:
+                raise RuntimeError("Credential read-back verification failed.")
+            self._var_arena_key.set("")
+            self._lbl_arena_key_status.configure(text=f"Arena.ai key saved and verified securely ({backend}).", fg=COLORS["ok"])
+            self.refresh_header_status()
+            return True
+        except Exception as exc:
+            self._lbl_arena_key_status.configure(text=f"Could not save Arena.ai key: {redact_secrets(str(exc))}", fg=COLORS["err"])
+            return False
+
+    def _clear_arena_key_clicked(self) -> None:
+        if not messagebox.askyesno("Clear Arena.ai API Key", "Remove the saved Arena.ai API key from secure storage?", parent=self.root):
+            return
+        self.config_manager.clear_arena_api_key()
+        self._var_arena_key.set("")
+        self._refresh_key_status_label()
+        self.refresh_header_status()
 
     def _toggle_key_visibility(self) -> None:
         showing = not self._var_show_key.get()
@@ -3410,7 +3537,7 @@ class UltronApp:
         api_key = typed or self.config_manager.get_openrouter_api_key()
         model = self._var_openrouter_model.get().strip() or "openrouter/free"
         timeout = min(30, max(10, self.config_manager.config.request_timeout))
-        self._lbl_or_test.configure(text="Testing OpenRouter Free connection...", fg=COLORS["warn"])
+        self._lbl_or_test.configure(text="Testing OpenRouter connection... Charges may depend on selected model.", fg=COLORS["warn"])
 
         def _worker() -> None:
             res = self.brain.openrouter.test_connection(api_key, model=model, timeout=timeout)
@@ -3444,12 +3571,12 @@ class UltronApp:
     def _fetch_openrouter_models_clicked(self) -> None:
         typed = sanitize_api_key(self._var_openrouter_key.get())
         api_key = typed or self.config_manager.get_openrouter_api_key()
-        self._lbl_or_test.configure(text="Fetching verified FREE OpenRouter models...", fg=COLORS["warn"])
+        self._lbl_or_test.configure(text="Fetching OpenRouter account models... Paid models may incur charges.", fg=COLORS["warn"])
 
         def _worker() -> None:
             try:
-                models = self.brain.openrouter.list_free_models(api_key)
-                self._emit("openrouter_models", (True, [m.id for m in models], ""))
+                models = self.brain.openrouter.list_models(api_key)
+                self._emit("openrouter_models", (True, [str(m.get("id", "")) for m in models if m.get("id")], ""))
             except ProviderError as exc:
                 self._emit("openrouter_models", (False, [], redact_secrets(str(exc))))
 
@@ -3459,12 +3586,13 @@ class UltronApp:
         ok, models, err = payload
         if ok and models:
             self._cb_openrouter_model.configure(values=models)
-            self._lbl_or_test.configure(text=f"Loaded {len(models)} FREE ($0) OpenRouter model(s) for smart task routing.", fg=COLORS["ok"])
+            self._lbl_or_test.configure(text=f"Loaded {len(models)} OpenRouter account model(s). Paid model use may incur charges.", fg=COLORS["ok"])
         else:
-            self._lbl_or_test.configure(text=err or "No free OpenRouter models returned.", fg=COLORS["err"])
+            self._lbl_or_test.configure(text=err or "No OpenRouter models returned.", fg=COLORS["err"])
 
     def _save_settings_clicked(self) -> None:
         try:
+            typed_arena_key = self._var_arena_key.get().strip()
             typed_key = self._var_gemini_key.get().strip()
             typed_or_key = self._var_openrouter_key.get().strip()
             typed_groq_key = self._var_groq_key.get().strip()
@@ -3474,7 +3602,12 @@ class UltronApp:
                 new_gemini_api_key=typed_key if typed_key else None,
                 new_openrouter_api_key=typed_or_key if typed_or_key else None,
                 new_groq_api_key=typed_groq_key if typed_groq_key else None,
+                new_arena_api_key=typed_arena_key if typed_arena_key else None,
             )
+            if typed_arena_key:
+                if not self.config_manager.get_arena_api_key():
+                    raise RuntimeError("Arena.ai API key could not be verified after saving.")
+                self._var_arena_key.set("")
             if typed_key:
                 if not self.config_manager.get_gemini_api_key():
                     raise RuntimeError("Gemini API key could not be verified after saving.")
@@ -3490,8 +3623,10 @@ class UltronApp:
             self.history.prune_expired(cfg.history_retention_days)
             self._refresh_key_status_label()
             self.refresh_header_status()
-            if typed_key or typed_or_key or typed_groq_key:
+            if typed_arena_key or typed_key or typed_or_key or typed_groq_key:
                 saved_parts = []
+                if typed_arena_key:
+                    saved_parts.append("Arena.ai key")
                 if typed_key:
                     saved_parts.append("Gemini key")
                 if typed_groq_key:
@@ -3572,7 +3707,7 @@ class UltronApp:
 
         def _worker() -> None:
             try:
-                models = self.brain.gemini.list_models(api_key)
+                models = self.brain.gemini.list_models(api_key, free_only=False)
                 self._emit("gemini_models", (True, models, ""))
             except ProviderError as exc:
                 self._emit("gemini_models", (False, [], redact_secrets(str(exc))))
@@ -3583,7 +3718,7 @@ class UltronApp:
         ok, models, err = payload
         if ok and models:
             self._cb_gemini_model.configure(values=models)
-            self._lbl_gemini_test.configure(text=f"Loaded {len(models)} FREE-tier Gemini model(s) (paid-only excluded).", fg=COLORS["ok"])
+            self._lbl_gemini_test.configure(text=f"Loaded {len(models)} Gemini account model(s). Some may incur charges.", fg=COLORS["ok"])
         else:
             self._lbl_gemini_test.configure(text=err or "No compatible models returned.", fg=COLORS["err"])
 
@@ -3917,6 +4052,12 @@ class UltronApp:
             self._search_cancel.set()
 
         self._stop_pulse()
+        if self._page_transition_after_id is not None:
+            try:
+                self.root.after_cancel(self._page_transition_after_id)
+            except tk.TclError:
+                pass
+            self._page_transition_after_id = None
         if self._queue_after_id is not None:
             try:
                 self.root.after_cancel(self._queue_after_id)

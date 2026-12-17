@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import sys
-from pathlib import Path
 
 from .runtime_paths import resolve_runtime_paths
 
@@ -39,8 +38,8 @@ VALID_AI_MODES = (AI_MODE_HYBRID, AI_MODE_GEMINI, AI_MODE_OPENROUTER, AI_MODE_OL
 
 AI_MODE_LABELS = {
     AI_MODE_HYBRID: "Hybrid Automatic",
-    AI_MODE_GEMINI: "Gemini Free",
-    AI_MODE_OPENROUTER: "OpenRouter Free",
+    AI_MODE_GEMINI: "Gemini Account Models",
+    AI_MODE_OPENROUTER: "OpenRouter Account Models",
     AI_MODE_OLLAMA: "Ollama Local",
 }
 
@@ -56,7 +55,7 @@ RECOMMENDED_GEMINI_MODELS = (
     "gemma-4-26b-a4b-it",
 )
 
-# OpenRouter free-only defaults (strictly :free / openrouter/free — never paid)
+# Free OpenRouter recommendations (account model routing may also select paid models).
 OPENROUTER_API_BASE = "https://openrouter.ai/api/v1"
 DEFAULT_OPENROUTER_MODEL = "openrouter/free"
 RECOMMENDED_OPENROUTER_MODELS = (

@@ -37,17 +37,17 @@ from .coding_agent import (
     VALID_CODING_BACKENDS,
     normalize_claude_base_url,
 )
-from .task_router import TASK_AUTO, VALID_TASK_TYPES
 from .credentials import CredentialStore
 from .exceptions import ConfigError
 from .logger import get_logger
+from .task_router import TASK_AUTO, VALID_TASK_TYPES
 
 logger = get_logger("config")
 
 CONFIG_FILENAME = "config.json"
 
 # Legacy keys stripped from plain JSON config during migration
-_LEGACY_SECRET_KEYS = ("online_api_key", "gemini_api_key", "openrouter_api_key", "api_key")
+_LEGACY_SECRET_KEYS = ("online_api_key", "gemini_api_key", "openrouter_api_key", "groq_api_key", "arena_api_key", "api_key")
 _DEPRECATED_KEYS = ("openai_api_key", "openai_model")
 
 
@@ -154,9 +154,8 @@ class UltronConfig:
             raise ConfigError("Max context characters must be between 2000 and 200000.")
 
         self.openrouter_model = (self.openrouter_model or DEFAULT_OPENROUTER_MODEL).strip()
-        if self.openrouter_model != "openrouter/free" and not self.openrouter_model.endswith(":free"):
-            # Enforce free-only OpenRouter policy at config validation time
-            self.openrouter_model = DEFAULT_OPENROUTER_MODEL
+        if not self.openrouter_model or any(ch.isspace() for ch in self.openrouter_model):
+            raise ConfigError("OpenRouter model ID cannot be empty or contain spaces.")
         self.online_ai_enabled = bool(self.online_ai_enabled)
         self.openrouter_enabled = bool(self.openrouter_enabled)
         self.groq_enabled = bool(self.groq_enabled)
@@ -312,6 +311,7 @@ class ConfigManager:
         new_gemini_api_key: str | None = None,
         new_openrouter_api_key: str | None = None,
         new_groq_api_key: str | None = None,
+        new_arena_api_key: str | None = None,
     ) -> UltronConfig:
         """Validate and atomically persist configuration.
 
@@ -331,6 +331,8 @@ class ConfigManager:
             self.credentials.set_openrouter_api_key(new_openrouter_api_key.strip())
         if new_groq_api_key is not None and new_groq_api_key.strip():
             self.credentials.set_groq_api_key(new_groq_api_key.strip())
+        if new_arena_api_key is not None and new_arena_api_key.strip():
+            self.credentials.set_arena_api_key(new_arena_api_key.strip())
 
         logger.info(
             "Saved settings (mode=%s, gemini=%s, groq=%s, openrouter=%s, ollama=%s, auto_route=%s).",
@@ -360,8 +362,19 @@ class ConfigManager:
             self.credentials.delete_gemini_api_key()
             self.credentials.delete_openrouter_api_key()
             self.credentials.delete_groq_api_key()
+            self.credentials.delete_arena_api_key()
         logger.info("Configuration reset to defaults (clear_api_key=%s).", clear_api_key)
         return self.config
+
+    def get_arena_api_key(self) -> str:
+        """Return the Arena.ai key from secure credential storage or environment."""
+        return self.credentials.get_arena_api_key()
+
+    def set_arena_api_key(self, api_key: str) -> str:
+        return self.credentials.set_arena_api_key(api_key)
+
+    def clear_arena_api_key(self) -> None:
+        self.credentials.delete_arena_api_key()
 
     def get_gemini_api_key(self) -> str:
         """Return the active Gemini API key from the credential store (or env)."""

@@ -209,6 +209,7 @@ class GeminiClient:
         self.base_url = base_url.rstrip("/")
         self._session = requests.Session()
         self._cached_free_models: list[str] = []
+        self._cached_models: list[str] = []
         self._cache_lock = threading.Lock()
 
     def close(self) -> None:
@@ -273,6 +274,10 @@ class GeminiClient:
         with self._cache_lock:
             return list(self._cached_free_models)
 
+    def get_cached_models(self) -> list[str]:
+        with self._cache_lock:
+            return list(self._cached_models)
+
     def list_models(self, api_key: str, *, timeout: int = 20, free_only: bool = True) -> list[str]:
         """Fetch Gemini model IDs supporting ``generateContent`` (free-tier only by default)."""
         key = (api_key or "").strip()
@@ -322,9 +327,13 @@ class GeminiClient:
                 continue
             models.append(name)
         result = sorted(set(models))
-        if free_only and result:
+        if result:
             with self._cache_lock:
-                self._cached_free_models = result
+                self._cached_models = result
+                if free_only:
+                    self._cached_free_models = result
+                else:
+                    self._cached_free_models = [name for name in result if is_free_gemini_model(name)]
         return result
 
     def generate_chat(
@@ -379,7 +388,6 @@ class GeminiClient:
                 if (
                     alt
                     and alt.lower() != primary_model.lower()
-                    and is_free_gemini_model(alt)
                     and alt not in backup_models
                 ):
                     backup_models.append(alt)

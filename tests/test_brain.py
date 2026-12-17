@@ -38,6 +38,26 @@ def _build_brain(tmp_path: Path, cfg: UltronConfig, gemini_key: str = "") -> tup
     return brain, gem, oll
 
 
+def test_hybrid_tries_arena_before_gemini_and_fails_over(tmp_path: Path) -> None:
+    cfg = UltronConfig(ai_mode=AI_MODE_HYBRID)
+    brain, gem, _ollama = _build_brain(tmp_path, cfg, gemini_key="AIzaSyHYBRIDKEY1234567890abcdefghijkl")
+    brain.config_manager.set_arena_api_key("arena-secret-test-key")
+    arena = MagicMock()
+    arena.get_cached_models.return_value = ["arena-primary", "arena-backup"]
+    arena.generate_chat.side_effect = ProviderConnectionError("Arena offline", provider="arena")
+    brain.arena = arena
+    gem.generate_chat.return_value = GeminiResponse(text="Gemini fallback", model="gemini-4-hydrogen")
+
+    response = brain.ask([{"role": "user", "content": "hello"}])
+
+    assert response.text == "Gemini fallback"
+    assert response.provider == "gemini"
+    assert response.fallback_used is True
+    arena.generate_chat.assert_called_once()
+    assert arena.generate_chat.call_args.kwargs["model"] == "arena-primary"
+    gem.generate_chat.assert_called_once()
+
+
 def test_hybrid_selects_gemini_first(tmp_path: Path) -> None:
     cfg = UltronConfig(ai_mode=AI_MODE_HYBRID, ollama_model="llama3.2")
     brain, gem, oll = _build_brain(tmp_path, cfg, gemini_key="AIzaSyHYBRIDKEY1234567890abcdefghijkl")
