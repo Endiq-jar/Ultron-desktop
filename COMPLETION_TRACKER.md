@@ -8,8 +8,8 @@ This tracker records repository-backed work only. “Complete” means implement
 
 ## Counts
 
-- **Identified tasks:** 25
-- **Completed and verified:** 19
+- **Identified tasks:** 26
+- **Completed and verified:** 20
 - **In progress:** 0
 - **Remaining:** 5
 - **Blocked by environment/platform:** 1
@@ -43,15 +43,16 @@ This tracker records repository-backed work only. “Complete” means implement
 | A23 | Build/package validation | Complete | GitHub Actions built and uploaded the Windows x86 and x64 portable packages successfully (run `50093273174`). |
 | A24 | Review/stage/commit | Complete | Committed the local implementation as `90bf167`, merged the concurrently advanced remote branch as `6ca6841`, and pushed the current branch. Local runtime files remain preserved; the supplied UI concept image is explicitly labeled as a mockup and included. |
 | A25 | Tagged specialist-agent discovery and tool health check | Complete | Added domain-tagged specialist profiles that are registered only when real tools exist; connected the chat SAFE-sequence coordinator to specialist selection. `ToolHealthChecker` inspects registrations without invoking handlers. Agent tests and selected lint/security checks pass; latest GitHub Actions run succeeded. |
+| A26 | Bounded ZIP archive creation and extraction | Complete | Added confirmation-gated ZIP helpers with sensitive-path and symlink rejection, traversal/special-file/duplicate-name checks, Windows-safe paths, 2,000-entry and 512 MiB bounds, compression-ratio limits, exclusive no-overwrite publication, and rollback on extraction failure. `tests/test_archive_tools.py`: 11 tests pass; included in the 179-test local headless-compatible run. Not exposed through the chat action catalog. |
 
 ## Latest validation
 
-- `pytest`: **168 passed** in the broad headless-compatible selection, locally and in GitHub Actions run `50093273174`.
+- `pytest`: **179 passed** in the broad headless-compatible selection locally (including 11 ZIP-tool tests). The latest GitHub Actions run `50093273174` reported 168 passed before the archive tests were added; CI has not yet run on this archive change.
 - GitHub Actions run `50093273174`: quality/headless job passed; Windows x86 and x64 test/build/package upload jobs passed. The workflow emitted a non-failing Node.js 20 action deprecation warning.
 - Excluded files: `test_app_smoke.py`, `test_bugfixes_v261.py`, `test_coding_agent.py`, `test_file_io_and_consent.py`, `test_openrouter_and_routing.py`, `test_pc_power_and_multiaction.py`, `test_v21_features.py`.
-- `ruff`: passed on workflow-selected source modules, including new `browser_dom.py` and `productivity.py`.
-- `bandit`: passed on those modules.
-- `python -m compileall -q main.py ultron tests`: passed.
+- `ruff`: previously passed on workflow-selected source modules; also passed on `ultron/archive_tools.py` and `tests/test_archive_tools.py`.
+- `bandit`: previously passed on workflow-selected modules; also passed on `ultron/archive_tools.py`.
+- `python -m compileall -q main.py ultron tests`: previously passed; compileall also passed for the new archive module and tests.
 - `git -c core.whitespace=cr-at-eol diff --check`: passed.
 - No Windows UI, Task Scheduler, Tesseract, or Playwright browser was available for live end-to-end verification.
 
