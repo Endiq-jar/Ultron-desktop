@@ -5,7 +5,7 @@ psutil>=6.0.0,<8.0.0
 pypdf>=5.0.0,<7.0.0
 youtube-transcript-api>=1.0.0,<2.0.0
 # Optional screen OCR; Tesseract itself must be installed locally and is not bundled.
-Pillow>=10.0.0,<13.0.0
+Pillow>=13.0.0,<14.0.0
 pytesseract>=0.3.10,<0.4.0
 # Optional ephemeral public-page DOM rendering. Uses an already-installed Chrome/Edge/Chromium binary.
 playwright>=1.48.0,<2.0.0

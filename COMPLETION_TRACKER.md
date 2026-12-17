@@ -8,11 +8,11 @@ This tracker records repository-backed work only. “Complete” means implement
 
 ## Counts
 
-- **Identified tasks:** 27
-- **Completed and verified:** 20
+- **Identified tasks:** 30
+- **Completed and verified:** 23
 - **In progress:** 1
-- **Remaining:** 5
-- **Blocked by environment/platform:** 1
+- **Remaining:** 4 (A14–A17: two are intentionally policy-limited and two lack a defined shipped user workflow)
+- **Blocked by environment/platform:** 2 (Tk UI runner; Playwright/browser runtime unavailable here)
 
 ## Work items
 
@@ -30,7 +30,7 @@ This tracker records repository-backed work only. “Complete” means implement
 | A10 | Windows-specific execution validation | Complete | GitHub Actions ran the headless tests and built portable Windows x86 and x64 bundles successfully (run `50093273174`). Live Task Scheduler notification behavior still has not been exercised interactively. |
 | A11 | UI smoke / Tk-dependent test suite | Blocked | Tk-dependent UI smoke modules remain excluded from CI; the sandbox lacks `tkinter` and a usable display. Run these on a dedicated Windows/Tk UI runner. |
 | A12 | Optional capability setup instructions | Complete | Optional Tesseract/Playwright/PDF/transcript dependencies and limitations documented; local Tesseract/browser binaries remain user-installed. |
-| A13 | Desktop browser execution capability | Remaining | Real page rendering requires optional Playwright plus a locally installed Chrome/Edge/Chromium. The browser path is not live-tested here. |
+| A13 | Desktop browser execution capability | Blocked | Live page rendering requires optional Playwright plus a local Chrome/Edge/Chromium binary; neither Playwright nor a supported browser binary is available in this sandbox, and browser downloads are outside the permitted network hosts. The path's mocked policy tests still pass. |
 | A14 | Full browser interactions (authentication/forms/submission) | Remaining by policy | Intentionally unsupported: this would permit account, purchase, and other high-impact side effects. Do not remove consent/security boundaries. |
 | A15 | Agent framework as general autonomous multi-agent planner | Remaining | Safe action-sequence coordination is integrated; a general autonomous multi-agent planner is not part of the current bounded chat runtime. |
 | A16 | Knowledge graph / persistent goals / feedback learning | Remaining | Not clearly required by shipped workflows; README identifies these as absent rather than claiming implementation. Do not add unrelated learning or background profiling. |
@@ -44,12 +44,16 @@ This tracker records repository-backed work only. “Complete” means implement
 | A24 | Review/stage/commit | Complete | Committed the local implementation as `90bf167`, merged the concurrently advanced remote branch as `6ca6841`, and pushed the current branch. Local runtime files remain preserved; the supplied UI concept image is explicitly labeled as a mockup and included. |
 | A25 | Tagged specialist-agent discovery and tool health check | Complete | Added domain-tagged specialist profiles that are registered only when real tools exist; connected the chat SAFE-sequence coordinator to specialist selection. `ToolHealthChecker` inspects registrations without invoking handlers. Agent tests and selected lint/security checks pass; latest GitHub Actions run succeeded. |
 | A26 | Bounded ZIP archive creation and extraction | Complete | Added confirmation-gated ZIP helpers and exposed `create_zip_archive` / `extract_zip_archive` as ULTRON chat approval cards. Sensitive-path and symlink rejection, traversal/special-file/duplicate-name checks, Windows-safe paths, 2,000-entry and 512 MiB bounds, compression-ratio limits, exclusive no-overwrite publication, and extraction rollback are covered by 15 archive/action integration tests. |
-| A27 | Rich code and image attachment rendering | In progress | Added language detection, lexical highlighting, numbered/selectable/foldable code panels with copy/save/static-validate/wrap controls, plus a local-only Pillow gallery for staged and just-sent image attachments. Four pure code-rendering tests pass. Remaining: generated-code execution (disabled until real OS sandboxing exists), full language/format/IDE support, image clipboard/crop/annotation/comparison/drag-drop, animation/AVIF, and durable attachment rendering in restored history. Math/video/diagram/interactive-component/specialized-card renderers are not implemented by this item; Pillow/Tk UI behavior also needs target-platform verification. |
+| A27 | Rich code and image attachment rendering | In progress | Added language detection, lexical highlighting, numbered/selectable/foldable code panels with copy/save/static-validate/wrap controls, plus a local-only Pillow gallery. Conversation history now stores bounded local image path references (never image bytes) and can restore previews when the original file remains available; references with detected secret patterns or unsafe/unavailable targets are not previewed. A Tk-independent preview decoder enforces a 24-million-pixel cap before loading image data. Tests cover reference persistence, omission, and path checks. Remaining: durable media copies/import-export, image crop/annotation/comparison/drag-drop, animation/AVIF, broader language/format/IDE support, and math/video/diagram/interactive/specialized renderers. Generated-code execution remains deliberately disabled without OS-level sandboxing; Pillow/Tk UI behavior needs target-platform verification. |
 | A28 | Ordered hybrid cloud provider routing and account-model failover | Complete | Hybrid order is Gemini → Groq → OpenRouter → Arena.ai, followed by optional Ollama. Gemini and OpenRouter full account catalogs are distinguished from free-only picker caches; model-level retries include recoverable billing/quota/unavailable errors, and streaming failover stops after partial output to prevent mixed answers. Updated UI/help/security documentation and added route, model-catalog, retry, and streaming tests. |
+| A29 | Harden user-supplied Office XML parsing | Complete | Replaced direct stdlib XML parsing in DOCX/XLSX/PPTX text extraction with `defusedxml`, rejects DTD/entity declarations, and caps each expanded archive XML member at 4 MiB. Adversarial DTD/entity and oversized-member tests pass; ZIP extraction safeguards remain unchanged. |
+| A30 | Audit pinned dependency ranges for known vulnerabilities | Complete | `pip-audit` initially found 42 Pillow advisories against the old optional `Pillow 12.3` range. Raised the optional requirement floor to Pillow 13.0.0; rerun across core, optional, and dev requirements reported no known vulnerabilities. Confirmed Pillow 13 binary wheels are available for Windows x86/x64 on Python 3.11/3.14. |
 
 ## Latest validation
 
-- Provider-routing change: **194 passed** in the broad headless-compatible selection locally; routing-focused client and hybrid tests pass. Seven Tk/UI/legacy files remain excluded (listed below) because Tkinter is unavailable in this Linux sandbox or they are outside the selected suite.
+- Latest full selected headless run: **201 passed** locally (includes routing, restored-image-reference, and hostile Office XML tests). Seven Tk/UI/legacy files remain excluded (listed below) because Tkinter is unavailable in this Linux sandbox or they are outside the selected suite.
+- `pip-audit -r requirements.txt -r requirements-optional.txt -r requirements-dev.txt`: **no known vulnerabilities** after raising the optional Pillow minimum to 13.0.0. Before the fix, the old Pillow range resolved to 12.3.0 and produced 42 advisories.
+- `bandit -r ultron -ll`: no issues identified after hardened OOXML parsing and documenting low-confidence `B604` false positives at consent-aware interpreter selector calls. The target XML/file-I/O audit is clean.
 - Earlier renderer validation: `pytest` **187 passed** in the broad headless-compatible selection locally (including 15 ZIP and 4 code-rendering tests).
 - GitHub Actions run `50099424787` for commit `c0921cb`: quality/headless tests and Windows x86/x64 test/build/package jobs passed for the chat renderer changes. The workflow emitted a non-failing Node.js 20 action deprecation warning.
 - Excluded files: `test_app_smoke.py`, `test_bugfixes_v261.py`, `test_coding_agent.py`, `test_file_io_and_consent.py`, `test_openrouter_and_routing.py`, `test_pc_power_and_multiaction.py`, `test_v21_features.py`.

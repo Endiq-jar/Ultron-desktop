@@ -1,6 +1,8 @@
 # ULTRONLLM — Core Dependencies (Pure-Python wheels, works on 32-bit & 64-bit Windows, Python 3.11–3.14+)
 # Core HTTP client for Google Gemini REST API and Ollama local API
 requests>=2.32.0,<3.0.0
+# Hardened XML parsing for user-supplied Office document attachments
+defusedxml>=0.7.1,<0.8.0
 
 # Secure OS Credential Manager storage (Windows Credential Manager on Win 10/11)
 # ULTRONLLM also includes a native Win32 ctypes fallback if keyring is unavailable.

@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
+from .image_processing import load_image_preview
 from .ui_theme import COLORS, FONTS
 
 
@@ -43,11 +44,11 @@ def open_image_gallery(parent: tk.Misc, paths: Sequence[str | Path], start_index
     def render() -> None:
         path = images[int(state["index"])]
         try:
-            with Image.open(path) as opened:
-                image = opened.convert("RGBA") if opened.mode in ("P", "LA") else opened.copy()
-                frame_count = getattr(opened, "n_frames", 1)
-                original_size = opened.size
-                image_format = opened.format or path.suffix.upper().lstrip(".")
+            preview = load_image_preview(path)
+            image = preview.image
+            frame_count = preview.frame_count
+            original_size = (preview.width, preview.height)
+            image_format = preview.image_format
             state["source"] = image
             rotation = int(state["rotation"])
             if rotation:

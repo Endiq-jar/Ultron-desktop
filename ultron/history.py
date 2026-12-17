@@ -38,6 +38,17 @@ def format_timestamp_local(iso_ts: str) -> str:
 
 
 @dataclass
+class ChatAttachment:
+    """A local reference to an image attached to a user turn (no file bytes)."""
+
+    name: str
+    path: str
+    kind: str = "image"
+    mime_type: str = ""
+    size_bytes: int = 0
+
+
+@dataclass
 class ChatMessage:
     role: str                    # "user" | "assistant"
     content: str
@@ -46,6 +57,7 @@ class ChatMessage:
     model: str = ""
     fallback_reason: str = ""
     error: bool = False
+    attachments: list[ChatAttachment] = field(default_factory=list)
 
 
 @dataclass
@@ -63,6 +75,42 @@ class Conversation:
             for m in self.messages
             if not m.error and m.role in ("user", "assistant") and m.content.strip()
         ]
+
+
+def _load_image_references(raw: object) -> list[ChatAttachment]:
+    """Load bounded image path references from history; older records remain valid."""
+    if not isinstance(raw, list):
+        return []
+    references: list[ChatAttachment] = []
+    for item in raw[:6]:
+        if not isinstance(item, dict) or str(item.get("kind", "image")) != "image":
+            continue
+        name = str(item.get("name", "")).strip()
+        path = str(item.get("path", "")).strip()
+        if (
+            not name
+            or not path
+            or len(name) > 255
+            or len(path) > 4096
+            or not Path(path).expanduser().is_absolute()
+            or redact_secrets(name) != name
+            or redact_secrets(path) != path
+        ):
+            continue
+        try:
+            size = max(0, int(item.get("size_bytes", 0)))
+        except (TypeError, ValueError):
+            size = 0
+        references.append(
+            ChatAttachment(
+                name=Path(name.replace("\\", "/")).name,
+                path=path,
+                kind="image",
+                mime_type=str(item.get("mime_type", ""))[:128],
+                size_bytes=size,
+            )
+        )
+    return references
 
 
 def _make_title(text: str) -> str:
@@ -109,6 +157,7 @@ class HistoryManager:
                                 model=str(m.get("model", "")),
                                 fallback_reason=redact_secrets(str(m.get("fallback_reason", ""))),
                                 error=bool(m.get("error", False)),
+                                attachments=_load_image_references(m.get("attachments", [])),
                             )
                         )
                     self._conversations.append(
@@ -181,6 +230,7 @@ class HistoryManager:
         model: str = "",
         fallback_reason: str = "",
         error: bool = False,
+        attachments: list[dict[str, Any] | ChatAttachment] | None = None,
     ) -> ChatMessage:
         """Append a redacted message to a conversation and persist immediately."""
         with self._lock:
@@ -196,6 +246,10 @@ class HistoryManager:
                 model=model,
                 fallback_reason=redact_secrets(fallback_reason),
                 error=error,
+                attachments=_load_image_references([
+                    asdict(item) if isinstance(item, ChatAttachment) else item
+                    for item in (attachments or [])
+                ]),
             )
             conv.messages.append(msg)
             conv.updated_at = msg.timestamp

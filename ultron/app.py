@@ -88,6 +88,7 @@ from .file_io import (
     format_attachments_as_text,
     load_attachment,
     save_content_to_file,
+    validate_image_preview_path,
 )
 from .history import HistoryManager, format_timestamp_local
 from .logger import contains_potential_secret, get_logger, redact_secrets
@@ -1137,10 +1138,27 @@ class UltronApp:
             return
 
         for message_index, msg in enumerate(conv.messages):
+            if message_index == len(conv.messages) - 1 and last_message_attachments is not None:
+                image_candidates = [
+                    attachment.path
+                    for attachment in last_message_attachments
+                    if attachment.kind == "image"
+                ]
+            else:
+                image_candidates = [
+                    attachment.path
+                    for attachment in msg.attachments
+                    if attachment.kind == "image"
+                ]
+            image_paths = [
+                safe_path
+                for candidate in image_candidates
+                if (safe_path := validate_image_preview_path(candidate)) is not None
+            ]
             self._append_message_bubble(
                 role=msg.role,
                 content=msg.content,
-                attachments=last_message_attachments if message_index == len(conv.messages) - 1 else None,
+                image_paths=image_paths,
                 timestamp=format_timestamp_local(msg.timestamp),
                 provider_badge=msg.provider_badge,
                 model=msg.model,
@@ -1160,6 +1178,7 @@ class UltronApp:
         fallback_reason: str = "",
         is_error: bool = False,
         attachments: list[Attachment] | None = None,
+        image_paths: list[str] | None = None,
     ) -> tuple[tk.Text, tk.Label, tk.Label, tk.Frame]:
         c = COLORS
         container = self._chat_scroll.inner
@@ -1291,9 +1310,16 @@ class UltronApp:
             txt.configure(state=tk.DISABLED)
         txt.pack(fill=tk.X)
         self._auto_size_text(txt)
-        image_attachments = [item for item in (attachments or []) if item.kind == "image"]
-        if image_attachments:
-            image_paths = [item.path for item in image_attachments]
+        if image_paths is None:
+            image_candidates = [
+                item.path for item in (attachments or []) if item.kind == "image"
+            ]
+            image_paths = [
+                safe_path
+                for candidate in image_candidates
+                if (safe_path := validate_image_preview_path(candidate)) is not None
+            ]
+        if image_paths:
             tk.Button(
                 card,
                 text=f"View attached images ({len(image_paths)})",
@@ -1874,7 +1900,23 @@ class UltronApp:
             )
 
         self._chat_input.delete("1.0", tk.END)
-        msg = self.history.add_message(self.active_conv_id, role="user", content=display_content)
+        image_references = [
+            {
+                "name": attachment.name,
+                "path": attachment.path,
+                "kind": "image",
+                "mime_type": attachment.mime_type,
+                "size_bytes": attachment.size_bytes,
+            }
+            for attachment in attached_list
+            if attachment.kind == "image"
+        ]
+        msg = self.history.add_message(
+            self.active_conv_id,
+            role="user",
+            content=display_content,
+            attachments=image_references,
+        )
         conv = self.history.get_conversation(self.active_conv_id)
         if conv is None:
             return

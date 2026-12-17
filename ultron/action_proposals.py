@@ -478,7 +478,8 @@ def _build_proposal(data: dict[str, Any], *, allow_consented_commands: bool = Tr
             )
         shell = str(data.get("shell") or ("powershell" if action in ("run_shell", "powershell") else ("cmd" if action == "cmd_shell" else "bash"))).strip().lower()
         cmd = str(data.get("command", "")).strip()
-        level, risk_label, warning = assess_consent_command(cmd, shell=shell)
+        # This argument selects an allowed command dialect for classification only.
+        level, risk_label, warning = assess_consent_command(cmd, shell=shell)  # nosec B604
         if level == PermissionLevel.DENIED:
             return ActionProposal(
                 action="run_shell",
@@ -496,9 +497,10 @@ def _build_proposal(data: dict[str, Any], *, allow_consented_commands: bool = Tr
             reason=ai_reason or warning,
             preview=cmd,
             raw_params={**data, "shell": shell, "command": cmd, "risk_label": risk_label},
+            # The shell label selects an explicit argv vector; subprocess shell=True is never used.
             executor=lambda confirmed, c=cmd, sh=shell, ac=allow_consented_commands: run_shell_command(
                 c,
-                shell=sh,
+                shell=sh,  # nosec B604
                 confirmed=confirmed,
                 allow_consented_commands=ac,
             ),

@@ -24,7 +24,6 @@ import socket
 import sys
 import time
 import uuid
-import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,6 +31,8 @@ from typing import Any
 from urllib.parse import urlparse
 
 import requests
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
 
 from .actions import ActionResult
 from .exceptions import ActionSecurityError
@@ -42,6 +43,7 @@ from .security import _is_sensitive_path
 logger = get_logger("file_io")
 
 MAX_TEXT_CHARS = 120_000
+_MAX_OFFICE_XML_BYTES = 4 * 1024 * 1024
 MAX_IMAGE_BYTES = 8 * 1024 * 1024      # 8 MB inline image
 MAX_PDF_BYTES = 10 * 1024 * 1024       # 10 MB inline PDF
 MAX_MEDIA_BYTES = 12 * 1024 * 1024     # 12 MB inline audio/video
@@ -147,12 +149,29 @@ class DownloadArtifact:
     language: str = ""
 
 
+def _read_office_xml(zf: zipfile.ZipFile, member: str) -> Any:
+    """Parse a bounded OOXML member while rejecting DTD/entity declarations."""
+    info = zf.getinfo(member)
+    if info.file_size > _MAX_OFFICE_XML_BYTES:
+        raise ValueError(f"Office XML member '{Path(member).name}' exceeds the safe size limit.")
+    with zf.open(info, "r") as stream:
+        xml_bytes = stream.read(_MAX_OFFICE_XML_BYTES + 1)
+    if len(xml_bytes) > _MAX_OFFICE_XML_BYTES:
+        raise ValueError(f"Office XML member '{Path(member).name}' exceeds the safe size limit.")
+    xml_upper = xml_bytes.upper()
+    if b"<!DOCTYPE" in xml_upper or b"<!ENTITY" in xml_upper:
+        raise ValueError("Office XML DTD and entity declarations are not accepted.")
+    try:
+        return ET.fromstring(xml_bytes)
+    except DefusedXmlException as exc:
+        raise ValueError("Office XML DTD and entity declarations are not accepted.") from exc
+
+
 def _read_docx_text(path: Path) -> str:
     with zipfile.ZipFile(path, "r") as zf:
         if "word/document.xml" not in zf.namelist():
             return ""
-        xml_bytes = zf.read("word/document.xml")
-    root = ET.fromstring(xml_bytes)
+        root = _read_office_xml(zf, "word/document.xml")
     paragraphs: list[str] = []
     for p in root.iter():
         if p.tag.endswith("}p"):
@@ -166,7 +185,7 @@ def _read_xlsx_text(path: Path) -> str:
     with zipfile.ZipFile(path, "r") as zf:
         shared: list[str] = []
         if "xl/sharedStrings.xml" in zf.namelist():
-            sroot = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+            sroot = _read_office_xml(zf, "xl/sharedStrings.xml")
             for si in sroot.iter():
                 if si.tag.endswith("}si"):
                     shared.append("".join(el.text or "" for el in si.iter() if el.tag.endswith("}t")))
@@ -174,7 +193,7 @@ def _read_xlsx_text(path: Path) -> str:
         sheet_names = sorted(n for n in zf.namelist() if n.startswith("xl/worksheets/sheet") and n.endswith(".xml"))
         for sname in sheet_names[:5]:
             lines.append(f"--- Sheet: {Path(sname).stem} ---")
-            root = ET.fromstring(zf.read(sname))
+            root = _read_office_xml(zf, sname)
             for row in root.iter():
                 if not row.tag.endswith("}row"):
                     continue
@@ -204,7 +223,7 @@ def _read_pptx_text(path: Path) -> str:
         slides = sorted(n for n in zf.namelist() if n.startswith("ppt/slides/slide") and n.endswith(".xml"))
         out: list[str] = []
         for idx, sname in enumerate(slides[:30], start=1):
-            root = ET.fromstring(zf.read(sname))
+            root = _read_office_xml(zf, sname)
             texts = [el.text.strip() for el in root.iter() if el.tag.endswith("}t") and el.text and el.text.strip()]
             if texts:
                 out.append(f"--- Slide {idx} ---\n" + "\n".join(texts))
@@ -228,6 +247,22 @@ def _read_zip_manifest(path: Path) -> str:
         for info in infos:
             lines.append(f"  {info.file_size:>10,} B  {info.filename}")
     return "\n".join(lines)
+
+
+def validate_image_preview_path(file_path: str | Path) -> str | None:
+    """Return a safe existing local image path for history previews, otherwise None."""
+    try:
+        target = Path(file_path).expanduser().resolve(strict=True)
+        if (
+            not target.is_file()
+            or target.suffix.lower() not in IMAGE_EXTENSIONS
+            or target.stat().st_size > MAX_IMAGE_BYTES
+            or _is_sensitive_path(target)
+        ):
+            return None
+        return str(target)
+    except (OSError, RuntimeError, ValueError):
+        return None
 
 
 def load_attachment(file_path: str | Path) -> Attachment:

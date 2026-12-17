@@ -141,7 +141,8 @@ def run_shell_command(
     if sh not in ("powershell", "pwsh", "cmd", "bash", "sh"):
         sh = "powershell" if sys.platform == "win32" else "bash"
 
-    level, _label, warning = assess_consent_command(command, shell=sh)
+    # This argument selects an allowed command dialect for classification only.
+    level, _label, warning = assess_consent_command(command, shell=sh)  # nosec B604
     if level == PermissionLevel.DENIED:
         raise ActionSecurityError(warning)
 
