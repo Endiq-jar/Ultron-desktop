@@ -1,10 +1,10 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
-title ULTRON - Your Intelligent Windows Companion
+title ULTRONLLM - Windows AI Desktop Intelligence
 cd /d "%~dp0"
 
 echo ============================================================
-echo   ULTRON - Windows Desktop AI Assistant
+echo   ULTRONLLM - Windows Desktop AI Assistant
 echo   Starting setup and launcher...
 echo ============================================================
 echo.
@@ -82,7 +82,7 @@ if errorlevel 1 (
     echo [INFO] Installing optional keyring backend ^(Windows Credential Manager^)...
     "%VENV_PY%" -m pip install "keyring>=25.0.0,<26.0.0" --quiet
     if errorlevel 1 (
-        echo [INFO] Skipping 'keyring' - ULTRON will use its built-in native Windows Credential Manager.
+        echo [INFO] Skipping 'keyring' - ULTRONLLM will use its built-in native Windows Credential Manager.
     )
 )
 
@@ -116,26 +116,25 @@ if not exist "data\config.json" (
     )
 )
 
-:: 6. Launch ULTRON
+:: 6. Launch ULTRONLLM
 echo.
 echo [INFO] Libraries Loaded
 timeout /t 1 >nul
-echo [INFO] Intalising ULTRON
+echo [INFO] Initializing ULTRONLLM
 timeout /t 1 >nul
-dir C:\Users\TestUser1234\Desktop\localhost8000\ULTRON
 echo [INFO] Python Loaded
 echo [INFO] VENV Loaded
 timeout /t 1 >nul
-echo [INFO] Launching ULTRON...
+echo [INFO] Launching ULTRONLLM...
 timeout /t 1 >nul
-echo [INFO] ULTRON has been launched!
+echo [INFO] ULTRONLLM has been launched!
 echo [INFO] Don't Close this Command Window!!
 "%VENV_PY%" main.py
 set "EXIT_CODE=%errorlevel%"
 
 if not "%EXIT_CODE%"=="0" (
     echo.
-    echo [ERROR] ULTRON exited with code %EXIT_CODE%.
+    echo [ERROR] ULTRONLLM exited with code %EXIT_CODE%.
     echo Check data\logs\ultron.log for details.
     pause
 )

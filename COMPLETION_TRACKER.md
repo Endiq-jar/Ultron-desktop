@@ -1,0 +1,71 @@
+# Repository Completion Tracker
+
+**Branch:** `arena/8a49d9d8-ultron-desktop`
+**Audit state:** Repository audit complete; target-platform verification pending
+**Last verified:** 2026-12-16 (UTC)
+
+This tracker records repository-backed work only. “Complete” means implemented and exercised by an available test/check; platform-only behaviour remains unverified until run on its target OS. No secret values or runtime user data are recorded here.
+
+## Counts
+
+- **Identified tasks:** 25
+- **Completed and verified:** 19
+- **In progress:** 0
+- **Remaining:** 5
+- **Blocked by environment/platform:** 1
+
+## Work items
+
+| ID | Area | Status | Evidence / next step |
+|---|---|---|---|
+| A01 | Inspect project structure, source, config, dependencies, tests, and history | Complete | Repository inventory, test/workflow/dependency review, Git status, and available commit history inspected. The clone exposes only one grafted baseline commit; deeper history is unavailable. |
+| A02 | Preserve existing user/runtime files and branch state | Complete | Work remains on the supplied branch. Local runtime config/history/log files were preserved; they are removed from the proposed Git index to keep private state out of future commits. |
+| A03 | Web research and source extraction | Complete | Intent-triggered search/read, redirect/public-host checks, bounds, source attribution, and untrusted-content guidance; covered by web-research tests. |
+| A04 | Planning and self-review guidance | Complete | Complex-task answer guidance in `ultron/brain.py`; brain tests cover context/guidance. |
+| A05 | Approved-memory retrieval | Complete | `MemoryStore` is connected to chat and searches only approved notes when asked; store/brain tests pass. |
+| A06 | Bounded agent coordination | Complete | Validated SAFE action sequences use `AgentOrchestrator` with step/call/time limits and discovered specialist roles; sensitive actions remain individual approval cards. |
+| A07 | Desktop utilities and permission checks | Complete | Existing utility/action catalog retained; screenshot, screen OCR, and clipboard read enforce consent. |
+| A08 | Public rendered DOM access | Complete | Optional Playwright in an ephemeral context; reads, follows public links, and toggles native non-form disclosures after approval. No profile, forms, downloads, or submit controls. Unit tests cover destination/request policy. |
+| A09 | Reminders, public-page watches, and notices | Complete | SQLite-backed and approval-gated; Windows fixed Task Scheduler handlers are limited to reminder display or public-page checks; non-Windows/unavailable scheduler falls back to in-app polling. Mocked schedule/delivery tests pass. |
+| A10 | Windows-specific execution validation | Complete | GitHub Actions ran the headless tests and built portable Windows x86 and x64 bundles successfully (run `50078980912`). Live Task Scheduler notification behavior still has not been exercised interactively. |
+| A11 | UI smoke / Tk-dependent test suite | Blocked | Tk-dependent UI smoke modules remain excluded from CI; the sandbox lacks `tkinter` and a usable display. Run these on a dedicated Windows/Tk UI runner. |
+| A12 | Optional capability setup instructions | Complete | Optional Tesseract/Playwright/PDF/transcript dependencies and limitations documented; local Tesseract/browser binaries remain user-installed. |
+| A13 | Desktop browser execution capability | Remaining | Real page rendering requires optional Playwright plus a locally installed Chrome/Edge/Chromium. The browser path is not live-tested here. |
+| A14 | Full browser interactions (authentication/forms/submission) | Remaining by policy | Intentionally unsupported: this would permit account, purchase, and other high-impact side effects. Do not remove consent/security boundaries. |
+| A15 | Agent framework as general autonomous multi-agent planner | Remaining | Safe action-sequence coordination is integrated; a general autonomous multi-agent planner is not part of the current bounded chat runtime. |
+| A16 | Knowledge graph / persistent goals / feedback learning | Remaining | Not clearly required by shipped workflows; README identifies these as absent rather than claiming implementation. Do not add unrelated learning or background profiling. |
+| A17 | Task Scheduler arbitrary commands | Remaining by policy | Only fixed reminder and read-only public-page check tasks are supported; user-authored scheduled commands remain blocked. |
+| A18 | API key/secret audit | Complete | Reviewed config/credential changes and scanned tracked/untracked source and documentation for common provider-key shapes without printing values. Findings were test fixtures or credential-handling code; no live key-shaped secret was identified. Local runtime files were removed from the proposed index without staging their contents. |
+| A19 | Runtime-data Git hygiene | Complete | `.gitignore` excludes `data/`, databases, secrets, build outputs, and Python bytecode. Baseline-tracked local config/history/log files and generated bytecode have been removed from the proposed Git index only; local copies are still present. |
+| A20 | Repository-wide source/test/config audit | Complete | Audited repository inventory, source/config/dependency/test/workflow/docs surfaces, action/security subprocess paths, secret-pattern hygiene, and available tests. Known platform limitations and unimplemented/policy-scoped capabilities are itemized above rather than described as done. |
+| A21 | Available headless tests | Complete | Latest broad selected run: 168 passed. Seven UI/legacy test files were excluded (see validation note below). |
+| A22 | Lint, Bandit, compilation, whitespace checks | Complete | Ruff/Bandit on workflow-selected modules, `compileall`, and CRLF-aware `git diff --check` passed. |
+| A23 | Build/package validation | Complete | GitHub Actions built and uploaded the Windows x86 and x64 portable packages successfully (run `50078980912`). |
+| A24 | Review/stage/commit | Complete | Reviewed, committed, merged the concurrently advanced remote branch, and pushed the current branch at `440e9bd`. Local runtime files remain preserved; the supplied UI concept image is explicitly labeled as a mockup and included. |
+| A25 | Tagged specialist-agent discovery and tool health check | Complete | Added domain-tagged specialist profiles that are registered only when real tools exist; connected the chat SAFE-sequence coordinator to specialist selection. `ToolHealthChecker` inspects registrations without invoking handlers. Agent tests and selected lint/security checks pass. |
+
+## Latest validation
+
+- `pytest`: **168 passed** in the broad headless-compatible selection after tagged-agent/health-check additions; prior GitHub Actions run `50078980912` validated the Windows x86/x64 build before these latest changes.
+- GitHub Actions run `50078980912`: quality/headless job passed; Windows x86 and x64 test/build/package upload jobs passed. The workflow emitted a non-failing Node.js 20 action deprecation warning.
+- Excluded files: `test_app_smoke.py`, `test_bugfixes_v261.py`, `test_coding_agent.py`, `test_file_io_and_consent.py`, `test_openrouter_and_routing.py`, `test_pc_power_and_multiaction.py`, `test_v21_features.py`.
+- `ruff`: passed on workflow-selected source modules, including new `browser_dom.py` and `productivity.py`.
+- `bandit`: passed on those modules.
+- `python -m compileall -q main.py ultron tests`: passed.
+- `git -c core.whitespace=cr-at-eol diff --check`: passed.
+- No Windows UI, Task Scheduler, Tesseract, or Playwright browser was available for live end-to-end verification.
+
+## Known issues and next priorities
+
+1. Run the excluded Tk UI tests on a Windows runner with Tcl/Tk and a usable desktop display; confirm Task Scheduler notifications interactively.
+2. Live browser DOM rendering remains unverified because Playwright and a supported local browser binary are unavailable here.
+3. General autonomous multi-agent planning, standalone knowledge graphs/persistent goals/feedback learning, authenticated browser/form submission, and arbitrary scheduled commands are not implemented. High-impact browser and scheduling behavior remains intentionally blocked; richer planning/memory features need a concrete user workflow and explicit retention/approval design.
+4. Provider registry and package catalog remain metadata/library foundations; do not claim they are fully integrated into ordinary chat or safe for untrusted generated code.
+
+## Safety and scope invariants
+
+- A model proposal never independently authorizes a sensitive action.
+- Clipboard access, screen capture/OCR, reminders, page watches, DOM link/disclosure operations, downloads, and shell actions retain their approval/security gates as defined by their specific policy.
+- “Full Consent Mode” is not unrestricted access. Fixed Task Scheduler jobs run only trusted ULTRON entrypoints with random local IDs; arbitrary user/model shell commands are not scheduled.
+- External webpage text is untrusted data. Local/private network destinations, browser profiles, authentication, form entry, and transaction submission are not enabled.
+- API keys, local history, configs, logs, and generated runtime databases must not be staged or committed.

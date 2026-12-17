@@ -1,4 +1,4 @@
-"""Visual design system for ULTRON: obsidian, charcoal, and deep crimson."""
+"""Lightweight visual system for ULTRONLLM: charcoal surfaces and crimson accents."""
 
 from __future__ import annotations
 
@@ -6,25 +6,25 @@ import sys
 import tkinter as tk
 from tkinter import ttk
 
-# Palette — Black & charcoal base, deep crimson accent, high-contrast clean text
+# Flat charcoal and crimson palette; avoids costly shadows, blur, and gradients.
 COLORS = {
-    "bg_root": "#0A0A0D",
-    "bg_sidebar": "#101015",
-    "bg_header": "#0E0E13",
-    "bg_card": "#15151C",
-    "bg_elevated": "#1E1E27",
-    "bg_input": "#0D0D12",
-    "bg_hover": "#23232E",
-    "border": "#262633",
-    "border_strong": "#353545",
-    "border_accent": "#6E1A26",
-    "accent": "#C81E32",
-    "accent_hover": "#E0283E",
-    "accent_pressed": "#A31628",
-    "accent_muted": "#291217",
-    "text_primary": "#F2F2F6",
-    "text_secondary": "#A5A5B5",
-    "text_muted": "#6E6E80",
+    "bg_root": "#18181B",
+    "bg_sidebar": "#141416",
+    "bg_header": "#1B1B1E",
+    "bg_card": "#222225",
+    "bg_elevated": "#2A2A2E",
+    "bg_input": "#19191C",
+    "bg_hover": "#333338",
+    "border": "#353539",
+    "border_strong": "#48484E",
+    "border_accent": "#782139",
+    "accent": "#A92340",
+    "accent_hover": "#C63450",
+    "accent_pressed": "#861B34",
+    "accent_muted": "#351720",
+    "text_primary": "#F4F4F5",
+    "text_secondary": "#C0C0C5",
+    "text_muted": "#88888F",
     "text_on_accent": "#FFFFFF",
     "ok": "#22C55E",
     "ok_bg": "#102819",
@@ -65,7 +65,7 @@ FONTS = {
 
 
 def configure_ttk_styles(root: tk.Misc) -> ttk.Style:
-    """Apply ULTRON's dark crimson theme to ttk widgets."""
+    """Apply ULTRONLLM's dark emerald theme to ttk widgets."""
     style = ttk.Style(root)
     try:
         style.theme_use("clam")

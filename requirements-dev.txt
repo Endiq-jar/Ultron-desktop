@@ -1,0 +1,4 @@
+# Development and validation tools only; not required by end users.
+pytest>=8.0,<10.0
+ruff>=0.14,<1.0
+bandit>=1.9,<2.0

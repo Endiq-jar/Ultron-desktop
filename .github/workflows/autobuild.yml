@@ -1,0 +1,101 @@
+name: ULTRONLLM Auto-build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: autobuild-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Quality and headless tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Static checks
+        run: |
+          ruff check ultron/core ultron/providers ultron/agents ultron/memory ultron/packages ultron/runtime.py ultron/runtime_paths.py ultron/browser_dom.py ultron/productivity.py
+          bandit -q -r ultron/core ultron/providers ultron/agents ultron/memory ultron/packages ultron/runtime.py ultron/runtime_paths.py ultron/browser_dom.py ultron/productivity.py
+          python -m compileall -q main.py ultron
+      - name: Run headless-compatible tests
+        run: >-
+          python -m pytest -q
+          --ignore=tests/test_app_smoke.py
+          --ignore=tests/test_bugfixes_v261.py
+          --ignore=tests/test_coding_agent.py
+          --ignore=tests/test_file_io_and_consent.py
+          --ignore=tests/test_openrouter_and_routing.py
+          --ignore=tests/test_pc_power_and_multiaction.py
+          --ignore=tests/test_v21_features.py
+
+  windows-build:
+    name: Build portable Windows ${{ matrix.architecture }} app
+    runs-on: windows-latest
+    needs: quality
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: [x86, x64]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: ${{ matrix.architecture }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install application dependencies
+        run: python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Run headless-compatible tests on Windows
+        run: >-
+          python -m pytest -q
+          --ignore=tests/test_app_smoke.py
+          --ignore=tests/test_bugfixes_v261.py
+          --ignore=tests/test_coding_agent.py
+          --ignore=tests/test_file_io_and_consent.py
+          --ignore=tests/test_openrouter_and_routing.py
+          --ignore=tests/test_pc_power_and_multiaction.py
+          --ignore=tests/test_v21_features.py
+      - name: Install PyInstaller
+        run: python -m pip install "pyinstaller>=6.10,<7"
+      - name: Build Windows application bundle
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --windowed --onedir `
+            --name ULTRONLLM `
+            --icon assets/ultron_icon.ico `
+            --add-data "assets;assets" `
+            --add-data "config.example.json;." `
+            main.py
+          Copy-Item README.md, INSTALLATION.md, CONFIGURATION.md, SECURITY.md, LICENSE -Destination dist/ULTRONLLM
+          New-Item -ItemType File -Force -Path dist/ULTRONLLM/portable.flag | Out-Null
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          Compress-Archive -Path dist/ULTRONLLM -DestinationPath artifacts/ULTRONLLM-Windows-${{ matrix.architecture }}.zip -CompressionLevel Optimal
+      - name: Upload Windows build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ULTRONLLM-Windows-${{ matrix.architecture }}
+          path: artifacts/ULTRONLLM-Windows-${{ matrix.architecture }}.zip
+          if-no-files-found: error
+          retention-days: 14
