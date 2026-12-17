@@ -51,3 +51,23 @@ def get_thinking_profile(mode: ThinkingMode | str) -> ThinkingProfile:
 
 def thinking_modes() -> tuple[ThinkingMode, ...]:
     return tuple(ThinkingMode)
+
+
+_THINKING_GUIDANCE = (
+    "For this reply, take extra care to analyze the request, check assumptions, and verify "
+    "the conclusion before answering. Do not reveal private chain-of-thought; give the user "
+    "the conclusion and a concise rationale. Continue to follow all safety rules and approval gates."
+)
+
+
+def apply_chat_thinking_mode(
+    system_instruction: str,
+    task_override: str,
+    enabled: bool,
+) -> tuple[str, str]:
+    """Prepare a deeper-reasoning request without exposing internal chain-of-thought."""
+    if not enabled:
+        return system_instruction, task_override
+    instruction = f"{system_instruction.rstrip()}\n\n{_THINKING_GUIDANCE}"
+    task = "reasoning" if task_override.strip().lower() in ("", "auto") else task_override
+    return instruction, task

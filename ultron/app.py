@@ -12,6 +12,7 @@ import queue
 import sys
 import threading
 import tkinter as tk
+from dataclasses import replace
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Any
@@ -33,7 +34,11 @@ from . import (
     RECOMMENDED_OPENROUTER_MODELS,
     VALID_AI_MODES,
 )
-from .action_proposals import ActionProposal, extract_proposals, strip_action_blocks_for_stream
+from .action_proposals import (
+    ActionProposal,
+    extract_proposals,
+    strip_action_blocks_for_stream,
+)
 from .actions import (
     BUILTIN_APP_CATALOG,
     ActionResult,
@@ -47,7 +52,6 @@ from .actions import (
     read_text_file,
     search_files,
 )
-from .markdown_renderer import clean_display_text, render_markdown_into_text
 from .brain import (
     BADGE_GEMINI,
     BADGE_GROQ,
@@ -57,8 +61,6 @@ from .brain import (
     BrainResponse,
     UltronBrain,
 )
-from .task_router import TASK_AUTO, TASK_LABELS, VALID_TASK_TYPES
-from .command_router import CommandPlan, parse_command
 from .coding_agent import (
     BADGE_CLAUDE_CODE,
     CODING_BACKEND_FREE,
@@ -67,16 +69,10 @@ from .coding_agent import (
     detect_coding_clis,
     format_claude_export_snippets,
 )
+from .command_router import CommandPlan, parse_command
 from .config import ConfigManager, UltronConfig
 from .consent_actions import save_ai_file_artifact
-from .file_io import (
-    Attachment,
-    DownloadArtifact,
-    detect_downloadable_artifacts,
-    format_attachments_as_text,
-    load_attachment,
-    save_content_to_file,
-)
+from .core import apply_chat_thinking_mode
 from .credentials import sanitize_api_key
 from .exceptions import (
     ActionSecurityError,
@@ -85,11 +81,21 @@ from .exceptions import (
     SecurityRefusalError,
     UserCancelledError,
 )
-from .history import Conversation, HistoryManager, format_timestamp_local
+from .file_io import (
+    Attachment,
+    DownloadArtifact,
+    detect_downloadable_artifacts,
+    format_attachments_as_text,
+    load_attachment,
+    save_content_to_file,
+)
+from .history import HistoryManager, format_timestamp_local
 from .logger import contains_potential_secret, get_logger, redact_secrets
+from .markdown_renderer import clean_display_text, render_markdown_into_text
 from .ollama_client import OllamaStatus
 from .security import PermissionLevel
 from .system_info import HAS_PSUTIL, SystemSnapshot, collect_system_snapshot
+from .task_router import TASK_AUTO, TASK_LABELS, VALID_TASK_TYPES
 from .ui_theme import (
     COLORS,
     FONTS,
@@ -196,6 +202,7 @@ class UltronApp:
         self._var_local_enabled = tk.BooleanVar()
         self._var_auto_route = tk.BooleanVar(value=True)
         self._var_chat_task = tk.StringVar(value=TASK_LABELS[TASK_AUTO])
+        self._var_chat_thinking = tk.BooleanVar(value=False)
         self._var_require_permission = tk.BooleanVar(value=False)
         self._var_allow_consented_commands = tk.BooleanVar(value=True)
         self._var_coding_backend = tk.StringVar(value=CODING_BACKEND_LABELS[CODING_BACKEND_FREE])
@@ -823,6 +830,16 @@ class UltronApp:
             width=12,
         )
         self._cb_chat_task.pack(side=tk.LEFT, padx=(0, 10))
+        self._btn_chat_thinking = make_button(
+            hint_row,
+            "Think deeper: Off",
+            self._toggle_chat_thinking,
+            variant="secondary",
+            padx=9,
+            pady=2,
+            font=FONTS["badge"],
+        )
+        self._btn_chat_thinking.pack(side=tk.LEFT, padx=(0, 10))
         tk.Label(
             hint_row,
             text="Enter: send  |  Shift+Enter: newline",
@@ -868,6 +885,16 @@ class UltronApp:
 
         self._render_chat_sidebar()
         self._render_active_conversation()
+
+    def _toggle_chat_thinking(self) -> None:
+        """Toggle deeper reasoning for upcoming chat turns without showing private reasoning."""
+        enabled = not bool(self._var_chat_thinking.get())
+        self._var_chat_thinking.set(enabled)
+        self._btn_chat_thinking.configure(text=f"Think deeper: {'On' if enabled else 'Off'}")
+        self._chat_status_lbl.configure(
+            text=("Deeper reasoning enabled for the next reply." if enabled else "Standard response mode."),
+            fg=COLORS["accent"] if enabled else COLORS["text_secondary"],
+        )
 
     def _on_chat_enter(self, event: tk.Event):
         # Allow Shift+Return to insert newline naturally
@@ -1697,6 +1724,17 @@ class UltronApp:
         conv_id = self.active_conv_id
         label_to_task = {v: k for k, v in TASK_LABELS.items()}
         chosen_task = label_to_task.get(self._var_chat_task.get(), TASK_AUTO)
+        thinking_enabled = bool(self._var_chat_thinking.get())
+        request_config = self.config_manager.config
+        system_instruction, chosen_task = apply_chat_thinking_mode(
+            request_config.system_instruction,
+            chosen_task,
+            thinking_enabled,
+        )
+        if thinking_enabled:
+            request_config = replace(request_config, system_instruction=system_instruction)
+        else:
+            request_config = None
         att_ext = attached_list[0].extension if attached_list else ""
 
         def _worker() -> None:
@@ -1706,6 +1744,7 @@ class UltronApp:
                     on_chunk=lambda ch: self._emit("chat_chunk", ch),
                     on_provider_notice=lambda note: self._emit("chat_notice", note),
                     cancel_event=cancel_ev,
+                    config_override=request_config,
                     task_override=chosen_task,
                     attached_extension=att_ext,
                     attachments=attached_list or None,
@@ -2796,7 +2835,7 @@ class UltronApp:
         consent_row.pack(fill=tk.X, pady=(4, 0))
         tk.Checkbutton(
             consent_row,
-            text="Full Consent Mode: AI can run commands, edit/delete files & download URLs (always asks approval)",
+            text="Full Consent Mode: PowerShell/CMD and user-file edits are approval-gated; sensitive paths and unsafe actions stay blocked (no auto-admin)",
             variable=self._var_allow_consented_commands,
             bg=c["bg_card"],
             fg=c["warn"],

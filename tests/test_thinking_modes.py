@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import pytest
 
-from ultron.core import ThinkingMode, get_thinking_profile, thinking_modes
+from ultron.core import (
+    ThinkingMode,
+    apply_chat_thinking_mode,
+    get_thinking_profile,
+    thinking_modes,
+)
 
 
 def test_all_eight_modes_have_distinct_bounded_profiles() -> None:
@@ -14,6 +19,21 @@ def test_all_eight_modes_have_distinct_bounded_profiles() -> None:
     assert get_thinking_profile("research").research_tools is True
     assert get_thinking_profile("coding").verify_results is True
     assert get_thinking_profile("autonomous").max_tool_calls > get_thinking_profile("balanced").max_tool_calls
+
+
+def test_chat_thinking_toggle_adds_guidance_and_preserves_manual_task() -> None:
+    original_instruction = "System rules"
+    assert apply_chat_thinking_mode(original_instruction, "auto", False) == (original_instruction, "auto")
+
+    instruction, task = apply_chat_thinking_mode(original_instruction, "auto", True)
+    assert task == "reasoning"
+    assert original_instruction in instruction
+    assert "Do not reveal private chain-of-thought" in instruction
+    assert "approval gates" in instruction
+
+    coding_instruction, coding_task = apply_chat_thinking_mode(original_instruction, "coding", True)
+    assert coding_task == "coding"
+    assert coding_instruction != original_instruction
 
 
 def test_unknown_thinking_mode_is_rejected() -> None:
