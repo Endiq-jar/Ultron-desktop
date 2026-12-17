@@ -52,12 +52,12 @@ def test_history_ignores_invalid_and_non_image_references(tmp_path: Path) -> Non
         role="user",
         content="Attached files",
         attachments=[
-            {"name": "report.pdf", "path": "/tmp/report.pdf", "kind": "pdf"},
-            {"name": "", "path": "/tmp/no-name.png", "kind": "image"},
-            {"name": "valid.png", "path": "/tmp/valid.png", "kind": "image"},
+            {"name": "report.pdf", "path": str(tmp_path / "report.pdf"), "kind": "pdf"},
+            {"name": "", "path": str(tmp_path / "no-name.png"), "kind": "image"},
+            {"name": "valid.png", "path": str(tmp_path / "valid.png"), "kind": "image"},
             {
                 "name": "secret.png",
-                "path": "/tmp/AIzaSyHISTORYLEAK1234567890abcdefghijk.png",
+                "path": str(tmp_path / "AIzaSyHISTORYLEAK1234567890abcdefghijk.png"),
                 "kind": "image",
             },
         ],
