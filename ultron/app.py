@@ -71,7 +71,11 @@ from .coding_agent import (
 )
 from .command_router import CommandPlan, parse_command
 from .config import ConfigManager, UltronConfig
-from .consent_actions import save_ai_file_artifact
+from .consent_actions import (
+    assess_consent_command,
+    run_shell_command,
+    save_ai_file_artifact,
+)
 from .core import apply_chat_thinking_mode
 from .credentials import sanitize_api_key
 from .exceptions import (
@@ -1908,6 +1912,18 @@ class UltronApp:
                 fg=c["ok"] if ok else c["err"],
             )
             clean_msg = clean_display_text(message)
+            previous_result = getattr(card, "_ultron_result_widget", None)
+            if previous_result is not None:
+                try:
+                    previous_result.destroy()
+                except tk.TclError:
+                    pass
+            previous_retry = getattr(card, "_ultron_retry_button", None)
+            if previous_retry is not None:
+                try:
+                    previous_retry.destroy()
+                except tk.TclError:
+                    pass
             out = tk.Text(
                 card,
                 height=min(10, max(2, len(clean_msg.splitlines()))),
@@ -1930,9 +1946,58 @@ class UltronApp:
             fitted = self._auto_size_text(out, min_height=2)
             out.configure(height=min(14, fitted))
             out.pack(fill=tk.X, pady=(6, 0))
+            card._ultron_result_widget = out  # type: ignore[attr-defined]
+            if (
+                not ok
+                and prop.permission != PermissionLevel.DENIED
+                and prop.executor is not None
+                and not message.startswith("Blocked by security policy:")
+            ):
+                retry_btn = make_button(
+                    card,
+                    "Review & Retry",
+                    lambda p=prop, sl=status_lbl, bl=badge_lbl, cd=card, msg=message: self._retry_proposal_action(
+                        p, sl, bl, cd, msg,
+                    ),
+                    variant="secondary",
+                    padx=12,
+                    pady=5,
+                )
+                retry_btn.pack(anchor="w", pady=(7, 0))
+                card._ultron_retry_button = retry_btn  # type: ignore[attr-defined]
             self._chat_scroll.scroll_to_bottom()
         except tk.TclError:
             pass
+
+    def _retry_proposal_action(
+        self,
+        prop: ActionProposal,
+        status_lbl: tk.Label,
+        badge_lbl: tk.Label,
+        card: tk.Frame,
+        failure_message: str,
+    ) -> None:
+        """Retry a failed, non-denied proposal only after reviewing and approving it again."""
+        if prop.permission == PermissionLevel.DENIED or prop.executor is None:
+            return
+        exact = prop.preview or prop.title
+        approved = self._confirm_modal(
+            title="Review & Retry Action",
+            level=prop.permission,
+            summary=(
+                f"The prior attempt failed: {clean_display_text(failure_message)[:350]}\n\n"
+                "Retrying may repeat work completed before the failure. Review the same action and approve again."
+            ),
+            exact_command=exact,
+        )
+        if not approved:
+            return
+        retry_btn = getattr(card, "_ultron_retry_button", None)
+        if retry_btn is not None:
+            retry_btn.configure(state=tk.DISABLED, text="Retrying…")
+        badge_lbl.configure(text="  RETRYING...  ", bg=COLORS["warn_bg"], fg=COLORS["warn"])
+        status_lbl.configure(text="Retry approved; running the same action again...", fg=COLORS["warn"])
+        self._launch_proposal_worker(prop, status_lbl, badge_lbl, card, auto_executed=False)
 
     def _send_chat_message(self) -> None:
         if self._chat_busy:
@@ -2742,6 +2807,44 @@ class UltronApp:
                     font=FONTS["badge"],
                 ).pack(side=tk.LEFT, padx=(0, 6))
 
+        # Explicit PowerShell / CMD console; every run is reviewed and approved separately.
+        shell_card = make_card(page, border_color=c["border_accent"], padx=16, pady=12)
+        shell_card.pack(fill=tk.X, pady=(0, 12))
+        shell_hdr = tk.Frame(shell_card, bg=c["bg_card"])
+        shell_hdr.pack(fill=tk.X, pady=(0, 8))
+        tk.Label(
+            shell_hdr, text="POWERSHELL / CMD CONSOLE", bg=c["bg_card"],
+            fg=c["accent_cyan"], font=FONTS["small_bold"],
+        ).pack(side=tk.LEFT)
+        make_badge(shell_hdr, "REVIEW + APPROVAL REQUIRED", "warn").pack(side=tk.RIGHT)
+        shell_row = tk.Frame(shell_card, bg=c["bg_card"])
+        shell_row.pack(fill=tk.X)
+        self._var_shell_choice = tk.StringVar(value="PowerShell")
+        self._cb_shell_choice = ttk.Combobox(
+            shell_row,
+            textvariable=self._var_shell_choice,
+            values=("PowerShell", "CMD"),
+            state="readonly",
+            style="Ultron.TCombobox",
+            width=13,
+        )
+        self._cb_shell_choice.pack(side=tk.LEFT, padx=(0, 9))
+        self._var_shell_command = tk.StringVar()
+        self._entry_shell_command = make_entry(
+            shell_row, textvariable=self._var_shell_command, font=FONTS["mono"],
+        )
+        self._entry_shell_command.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 9), ipady=7)
+        self._entry_shell_command.bind("<Return>", lambda _e: self._run_shell_console_command())
+        make_button(
+            shell_row, "Review & Run", self._run_shell_console_command,
+            variant="primary", padx=14, pady=6,
+        ).pack(side=tk.LEFT)
+        tk.Label(
+            shell_card,
+            text="Runs as your current Windows account. Full Consent Mode must be enabled; hard-blocked actions and automatic elevation remain unavailable.",
+            bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"],
+        ).pack(anchor="w", pady=(7, 0))
+
         # Tier legend row
         legend = tk.Frame(page, bg=c["bg_root"])
         legend.pack(fill=tk.X, pady=(0, 10))
@@ -2757,6 +2860,13 @@ class UltronApp:
         tk.Label(out_hdr, text="EXECUTION LOG", bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"]).pack(side=tk.LEFT)
         self._cmd_tier_badge = make_badge(out_hdr, "READY", "muted")
         self._cmd_tier_badge.pack(side=tk.RIGHT)
+        self._cmd_retry_plan: CommandPlan | None = None
+        self._cmd_retry_btn = make_button(
+            out_hdr, "Review & Retry", self._retry_failed_command,
+            variant="secondary", padx=10, pady=4, font=FONTS["badge"],
+        )
+        self._cmd_retry_btn.configure(state=tk.DISABLED)
+        self._cmd_retry_btn.pack(side=tk.RIGHT, padx=(0, 8))
 
         self._cmd_output = tk.Text(
             out_card,
@@ -2777,6 +2887,58 @@ class UltronApp:
     def _fill_and_run_command(self, text: str) -> None:
         self._var_cmd_input.set(text)
         self._execute_command_text()
+
+    def _run_shell_console_command(self) -> None:
+        """Run one exact PowerShell/CMD request after dedicated user review."""
+        command = self._var_shell_command.get().strip()
+        shell_label = self._var_shell_choice.get().strip() or "PowerShell"
+        shell = "cmd" if shell_label.lower() == "cmd" else "powershell"
+        if not command:
+            self._append_cmd_log("[SHELL] Enter a PowerShell or CMD command first.\n")
+            return
+        if len(command) > 8_000:
+            self._append_cmd_log("[SHELL DENIED] Command exceeds the 8,000-character safety limit.\n")
+            return
+        cfg = self.config_manager.config
+        if not cfg.allow_consented_commands:
+            self._append_cmd_log(
+                "[SHELL DISABLED] Enable Full Consent Mode in Settings before using the reviewed shell console.\n"
+            )
+            return
+
+        permission, risk_label, warning = assess_consent_command(command, shell=shell)
+        exact = f"{shell_label}: {command}"
+        if permission == PermissionLevel.DENIED:
+            self._append_cmd_log(f"> {exact}\n[DENIED] {warning}\n")
+            return
+        approved = self._confirm_modal(
+            title=f"Review {shell_label} Command",
+            level=PermissionLevel.CONFIRMATION_REQUIRED,
+            summary=(
+                f"Risk category: {risk_label}. {warning} The command runs with your current Windows user permissions. "
+                "Review the exact command before approving. ULTRON will not request elevation or retry it automatically."
+            ),
+            exact_command=command,
+        )
+        if not approved:
+            self._append_cmd_log(f"> {exact}\n[CANCELLED] Nothing was executed.\n")
+            return
+
+        plan = CommandPlan(
+            raw_input=exact,
+            intent="shell_command",
+            permission=PermissionLevel.CONFIRMATION_REQUIRED,
+            summary=warning,
+            exact_command=exact,
+            executor=lambda confirmed, cmd=command, sh=shell, allow=cfg.allow_consented_commands: run_shell_command(
+                cmd,
+                shell=sh,
+                confirmed=confirmed,
+                allow_consented_commands=allow,
+            ),
+        )
+        self._run_plan_async(plan, confirmed=True)
+        self._var_shell_command.set("")
 
     def _execute_command_text(self) -> None:
         raw = self._var_cmd_input.get().strip()
@@ -2830,22 +2992,55 @@ class UltronApp:
             self._run_plan_async(plan, confirmed=False)
 
     def _run_plan_async(self, plan: CommandPlan, *, confirmed: bool) -> None:
+        retry_btn = getattr(self, "_cmd_retry_btn", None)
+        if retry_btn is not None:
+            retry_btn.configure(state=tk.DISABLED)
+        self._cmd_retry_plan = None
+
         def _worker() -> None:
             try:
                 assert plan.executor is not None
                 res = plan.executor(confirmed)
-                self._emit("cmd_result", (plan.raw_input, res.ok, res.message))
+                self._emit("cmd_result", (plan.raw_input, res.ok, res.message, plan))
             except ActionSecurityError as exc:
-                self._emit("cmd_result", (plan.raw_input, False, f"Blocked by security policy: {exc}"))
+                self._emit("cmd_result", (plan.raw_input, False, f"Blocked by security policy: {exc}", plan))
             except Exception as exc:
-                self._emit("cmd_result", (plan.raw_input, False, f"Error: {exc}"))
+                self._emit("cmd_result", (plan.raw_input, False, f"Error: {redact_secrets(str(exc))}", plan))
 
         self._spawn(_worker)
 
-    def _render_command_result(self, payload: tuple[str, bool, str]) -> None:
-        raw, ok, message = payload
+    def _render_command_result(self, payload: tuple[Any, ...]) -> None:
+        raw, ok, message = payload[:3]
+        plan = payload[3] if len(payload) > 3 else None
         tag = "OK" if ok else "ERROR"
         self._append_cmd_log(f"> {raw}\n[{tag}]\n{message}\n")
+        retry_btn = getattr(self, "_cmd_retry_btn", None)
+        if retry_btn is not None:
+            can_retry = (
+                not ok
+                and isinstance(plan, CommandPlan)
+                and plan.permission != PermissionLevel.DENIED
+                and plan.executor is not None
+                and not str(message).startswith("Blocked by security policy:")
+            )
+            self._cmd_retry_plan = plan if can_retry else None
+            retry_btn.configure(state=tk.NORMAL if can_retry else tk.DISABLED)
+
+    def _retry_failed_command(self) -> None:
+        plan = getattr(self, "_cmd_retry_plan", None)
+        if not isinstance(plan, CommandPlan) or plan.permission == PermissionLevel.DENIED or plan.executor is None:
+            return
+        approved = self._confirm_modal(
+            title="Review & Retry Command",
+            level=plan.permission,
+            summary=(
+                "The previous attempt failed. Retrying may repeat any operation that completed before the failure. "
+                "Review the action and approve again.\n\n" + plan.summary
+            ),
+            exact_command=plan.exact_command or plan.raw_input,
+        )
+        if approved:
+            self._run_plan_async(plan, confirmed=True)
 
     def _append_cmd_log(self, text: str) -> None:
         self._cmd_output.configure(state=tk.NORMAL)

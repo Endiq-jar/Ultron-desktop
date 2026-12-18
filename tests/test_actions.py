@@ -82,12 +82,34 @@ def test_allowlisted_edge_launch_uses_explicit_executable_without_shell() -> Non
     )
 
 
-def test_allowlisted_app_without_launcher_returns_actionable_error() -> None:
-    with patch("ultron.actions.sys.platform", "win32"):
+def test_allowlisted_app_not_installed_returns_actionable_error() -> None:
+    with patch("ultron.actions.sys.platform", "win32"), patch(
+        "ultron.actions._find_app_executable", return_value=None
+    ):
         result = launch_builtin_app("chrome")
 
     assert result.ok is False
-    assert "no Windows launcher configured" in result.message
+    assert "Check that it is installed" in result.message
+
+
+def test_installed_common_app_launches_without_shell() -> None:
+    with patch("ultron.actions.sys.platform", "win32"), patch(
+        "ultron.actions._find_app_executable", return_value=r"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+    ), patch("ultron.actions.subprocess.Popen") as popen:
+        result = launch_builtin_app("chrome")
+
+    assert result.ok is True
+    popen.assert_called_once_with(
+        [r"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"], shell=False
+    )
+
+
+def test_device_manager_launcher_uses_fixed_mmc_arguments() -> None:
+    with patch("ultron.actions.sys.platform", "win32"), patch("ultron.actions.subprocess.Popen") as popen:
+        result = launch_builtin_app("device_manager")
+
+    assert result.ok is True
+    popen.assert_called_once_with(["mmc.exe", "devmgmt.msc"], shell=False)
 
 
 def test_task_manager_elevation_error_is_explained_without_auto_elevation() -> None:

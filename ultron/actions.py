@@ -104,26 +104,52 @@ def get_known_folder(name: str) -> Path:
     return mapping.get(key, home)
 
 
-def _find_edge_executable() -> str | None:
-    """Locate the installed Edge executable without invoking a shell or URI handler."""
-    from_path = shutil.which("msedge.exe")
+_APP_EXECUTABLES: dict[str, tuple[str, tuple[Path, ...]]] = {
+    "chrome": ("chrome.exe", (Path("Google/Chrome/Application/chrome.exe"),)),
+    "edge": ("msedge.exe", (Path("Microsoft/Edge/Application/msedge.exe"),)),
+    "firefox": ("firefox.exe", (Path("Mozilla Firefox/firefox.exe"),)),
+    "vscode": ("Code.exe", (Path("Programs/Microsoft VS Code/Code.exe"), Path("Microsoft VS Code/Code.exe"))),
+    "vlc": ("vlc.exe", (Path("VideoLAN/VLC/vlc.exe"),)),
+    "spotify": ("Spotify.exe", (Path("Spotify/Spotify.exe"),)),
+    "steam": ("steam.exe", (Path("Steam/steam.exe"),)),
+    "word": ("WINWORD.EXE", (Path("Microsoft Office/root/Office16/WINWORD.EXE"),)),
+    "excel": ("EXCEL.EXE", (Path("Microsoft Office/root/Office16/EXCEL.EXE"),)),
+    "powerpoint": ("POWERPNT.EXE", (Path("Microsoft Office/root/Office16/POWERPNT.EXE"),)),
+}
+
+
+def _find_app_executable(app_key: str) -> str | None:
+    """Resolve a supported desktop app from PATH or conventional install locations."""
+    definition = _APP_EXECUTABLES.get(app_key)
+    if definition is None:
+        return None
+    executable, relative_paths = definition
+    from_path = shutil.which(executable)
     if from_path:
         return from_path
+
     roots = (
         os.environ.get("PROGRAMFILES(X86)"),
         os.environ.get("PROGRAMFILES"),
         os.environ.get("LOCALAPPDATA"),
+        os.environ.get("APPDATA"),
     )
     seen: set[str] = set()
     for root in roots:
         if not root:
             continue
-        candidate = Path(root) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
-        key = str(candidate).casefold()
-        if key not in seen and candidate.is_file():
-            return str(candidate)
-        seen.add(key)
+        for relative in relative_paths:
+            candidate = Path(root) / relative
+            key = str(candidate).casefold()
+            if key not in seen and candidate.is_file():
+                return str(candidate)
+            seen.add(key)
     return None
+
+
+def _find_edge_executable() -> str | None:
+    """Compatibility helper for locating Microsoft Edge."""
+    return _find_app_executable("edge")
 
 
 def launch_builtin_app(app_key: str) -> ActionResult:
@@ -141,18 +167,27 @@ def launch_builtin_app(app_key: str) -> ActionResult:
             )
 
         if sys.platform == "win32":
-            if app_key == "settings":
-                os.startfile("ms-settings:")  # type: ignore[attr-defined]
-                return ActionResult(ok=True, message="Opened Windows Settings.")
+            uri_apps = {
+                "settings": ("ms-settings:", "Windows Settings"),
+                "photos": ("ms-photos:", "Photos"),
+                "clock": ("ms-clock:", "Clock"),
+                "calendar": ("outlookcal:", "Calendar"),
+                "store": ("ms-windows-store:", "Microsoft Store"),
+            }
+            if app_key in uri_apps:
+                uri, label = uri_apps[app_key]
+                os.startfile(uri)  # type: ignore[attr-defined]
+                return ActionResult(ok=True, message=f"Opened {label}.")
 
-            if app_key == "edge":
-                edge_exe = _find_edge_executable()
-                if not edge_exe:
+            if app_key in _APP_EXECUTABLES:
+                app_exe = _find_edge_executable() if app_key == "edge" else _find_app_executable(app_key)
+                if not app_exe:
+                    app_name = app_key.replace("_", " ").title()
                     return ActionResult(
                         ok=False,
-                        message="Microsoft Edge is allowlisted but its executable was not found. Check that Edge is installed.",
+                        message=f"{app_name} is allowlisted but was not found in PATH or standard install locations. Check that it is installed.",
                     )
-                cmd = [edge_exe]
+                cmd = [app_exe]
             else:
                 win_cmds: dict[str, list[str]] = {
                     "notepad": ["notepad.exe"],
@@ -161,6 +196,17 @@ def launch_builtin_app(app_key: str) -> ActionResult:
                     "explorer": ["explorer.exe"],
                     "task_manager": ["taskmgr.exe"],
                     "control_panel": ["control.exe"],
+                    "disk_cleanup": ["cleanmgr.exe"],
+                    "device_manager": ["mmc.exe", "devmgmt.msc"],
+                    "resource_monitor": ["resmon.exe"],
+                    "snipping_tool": ["SnippingTool.exe"],
+                    "system_info": ["msinfo32.exe"],
+                    "media_player": ["wmplayer.exe"],
+                    "services": ["mmc.exe", "services.msc"],
+                    "event_viewer": ["mmc.exe", "eventvwr.msc"],
+                    "magnifier": ["magnify.exe"],
+                    "osk": ["osk.exe"],
+                    "character_map": ["charmap.exe"],
                 }
                 cmd = win_cmds.get(app_key)
                 if cmd is None:

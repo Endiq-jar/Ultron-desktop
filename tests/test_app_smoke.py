@@ -12,17 +12,87 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from ultron.action_proposals import ActionProposal
 from ultron.app import NAV_ITEMS, UltronApp
 from ultron.brain import UltronBrain
 from ultron.config import ConfigManager
 from ultron.credentials import CredentialStore
 from ultron.gemini_client import GeminiResponse
+from ultron.security import PermissionLevel
 
 
 def _has_display() -> bool:
     if os.name == "nt":
         return True
     return bool(os.environ.get("DISPLAY"))
+
+
+def test_shell_console_requires_full_consent_and_exact_command_approval() -> None:
+    app = UltronApp.__new__(UltronApp)
+    app._var_shell_command = MagicMock()
+    app._var_shell_command.get.return_value = "Get-Process"
+    app._var_shell_command.set = MagicMock()
+    app._var_shell_choice = MagicMock()
+    app._var_shell_choice.get.return_value = "PowerShell"
+    app.config_manager = MagicMock()
+    app.config_manager.config.allow_consented_commands = True
+    app._confirm_modal = MagicMock(return_value=False)
+    app._append_cmd_log = MagicMock()
+    app._run_plan_async = MagicMock()
+
+    app._run_shell_console_command()
+
+    app._confirm_modal.assert_called_once()
+    assert app._confirm_modal.call_args.kwargs["exact_command"] == "Get-Process"
+    app._run_plan_async.assert_not_called()
+    assert "CANCELLED" in app._append_cmd_log.call_args.args[0]
+
+
+def test_shell_console_refuses_when_full_consent_is_disabled() -> None:
+    app = UltronApp.__new__(UltronApp)
+    app._var_shell_command = MagicMock()
+    app._var_shell_command.get.return_value = "Get-Process"
+    app._var_shell_choice = MagicMock()
+    app._var_shell_choice.get.return_value = "PowerShell"
+    app.config_manager = MagicMock()
+    app.config_manager.config.allow_consented_commands = False
+    app._confirm_modal = MagicMock()
+    app._append_cmd_log = MagicMock()
+
+    app._run_shell_console_command()
+
+    app._confirm_modal.assert_not_called()
+    assert "Full Consent Mode" in app._append_cmd_log.call_args.args[0]
+
+
+def test_failed_action_retry_requires_fresh_approval() -> None:
+    app = UltronApp.__new__(UltronApp)
+    app._confirm_modal = MagicMock(side_effect=[False, True])
+    app._launch_proposal_worker = MagicMock()
+    retry_button = MagicMock()
+    card = MagicMock()
+    card._ultron_retry_button = retry_button
+    proposal = ActionProposal(
+        action="run_shell",
+        title="PowerShell command",
+        permission=PermissionLevel.CONFIRMATION_REQUIRED,
+        reason="Review command",
+        preview="Get-Process",
+        executor=MagicMock(),
+    )
+    status = MagicMock()
+    badge = MagicMock()
+
+    app._retry_proposal_action(proposal, status, badge, card, "Exit code 1")
+    app._launch_proposal_worker.assert_not_called()
+    app._confirm_modal.assert_called_once()
+    assert app._confirm_modal.call_args.kwargs["exact_command"] == "Get-Process"
+
+    app._retry_proposal_action(proposal, status, badge, card, "Exit code 1")
+    retry_button.configure.assert_called_once_with(state=tk.DISABLED, text="Retrying…")
+    app._launch_proposal_worker.assert_called_once_with(
+        proposal, status, badge, card, auto_executed=False
+    )
 
 
 def test_chat_queue_pump_survives_ui_callback_failure() -> None:

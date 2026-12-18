@@ -65,8 +65,13 @@ _HARD_DENY_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(r"(\bwinget\s+install.*--silent|\bmsiexec\s+.*(/qn|/quiet)|\bchoco\s+install.*-y|\b(curl|wget|iwr|invoke-webrequest)\b.*\|\s*(bash|sh|powershell|pwsh|cmd|iex)|\biex\s*\(|\binvoke-expression\b|\bdownloadstring\s*\(|\bcertutil\b.*-urlcache|\bbitsadmin\b.*/transfer)", re.IGNORECASE),
     ),
     (
-        "Startup persistence and unauthorized account creation are permanently blocked.",
-        re.compile(r"(currentversion\\run|\bschtasks\s+/create\b|\bnet\s+user\s+.*\s+/add\b|\bnet\s+localgroup\s+administrators\b)", re.IGNORECASE),
+        "Startup persistence, arbitrary scheduled tasks, and unauthorized account creation are permanently blocked.",
+        re.compile(
+            r"(currentversion\\run|\bschtasks(?:\.exe)?\s+/(create|change|delete|run|end)\b|"
+            r"\b(register|new|set|unregister)-scheduledtask[a-z]*\b|"
+            r"\bnet\s+user\s+.*\s+/add\b|\bnet\s+localgroup\s+administrators\b)",
+            re.IGNORECASE,
+        ),
     ),
     (
         "Obfuscated command payloads and outbound file exfiltration are permanently blocked.",
