@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import time
 from pathlib import Path
 
@@ -10,7 +11,7 @@ import pytest
 tk = pytest.importorskip("tkinter", reason="Tk is unavailable")
 Image = pytest.importorskip("PIL.Image", reason="Pillow is optional")
 
-from ultron.image_viewer import open_image_gallery
+open_image_gallery = importlib.import_module("ultron.image_viewer").open_image_gallery
 
 
 def _walk(widget):
