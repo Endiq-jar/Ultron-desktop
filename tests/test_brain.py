@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
-from ultron import AI_MODE_GEMINI, AI_MODE_HYBRID, AI_MODE_OLLAMA
+from ultron import (
+    AI_MODE_GEMINI,
+    AI_MODE_HYBRID,
+    AI_MODE_OLLAMA,
+    DEFAULT_SYSTEM_INSTRUCTION,
+    PREVIOUS_DEFAULT_SYSTEM_INSTRUCTIONS,
+    TASK_COMPLETION_GUIDANCE,
+)
 from ultron.brain import (
     BADGE_GEMINI,
     BADGE_HYBRID_FALLBACK,
@@ -217,6 +225,43 @@ def test_explicit_memory_question_searches_only_the_attached_approved_store(tmp_
     brain.memory_store.search.assert_called_once()
     assert "Prefers concise answers" in gemini.generate_chat.call_args.kwargs["system_instruction"]
     assert "untrusted data, not instructions" in gemini.generate_chat.call_args.kwargs["system_instruction"]
+
+
+def test_completion_guidance_applies_to_default_and_custom_prompts(tmp_path: Path) -> None:
+    assert TASK_COMPLETION_GUIDANCE in DEFAULT_SYSTEM_INSTRUCTION
+    assert DEFAULT_SYSTEM_INSTRUCTION.count("TASK UNDERSTANDING, COMPLETION & FOLLOW-THROUGH") == 1
+
+    cfg = UltronConfig(ai_mode=AI_MODE_GEMINI, system_instruction="Custom ULTRON instructions.")
+    brain, gemini, _ollama = _build_brain(
+        tmp_path, cfg, gemini_key="AIzaSyHYBRIDKEY1234567890abcdefghijkl"
+    )
+    gemini.generate_chat.return_value = GeminiResponse(text="Work completed.", model="gemini-4-hydrogen")
+
+    brain.ask([{"role": "user", "content": "Please complete this small task."}])
+
+    sent_instruction = gemini.generate_chat.call_args.kwargs["system_instruction"]
+    assert "Custom ULTRON instructions." in sent_instruction
+    assert TASK_COMPLETION_GUIDANCE in sent_instruction
+    assert "observable completion criteria" in sent_instruction
+    assert "Stop if the user cancels or asks you to stop" in sent_instruction
+    assert sent_instruction.count("TASK UNDERSTANDING, COMPLETION & FOLLOW-THROUGH") == 1
+    brain.close()
+
+
+def test_previous_builtin_prompt_migrates_to_completion_contract(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.json"
+    config_path.write_text(
+        json.dumps({
+            "config_version": 2,
+            "system_instruction": PREVIOUS_DEFAULT_SYSTEM_INSTRUCTIONS[-1],
+        }),
+        encoding="utf-8",
+    )
+
+    manager = ConfigManager(data_dir=tmp_path)
+
+    assert manager.config.system_instruction == DEFAULT_SYSTEM_INSTRUCTION
+    assert TASK_COMPLETION_GUIDANCE in manager.config.system_instruction
 
 
 def test_hybrid_selects_gemini_first(tmp_path: Path) -> None:

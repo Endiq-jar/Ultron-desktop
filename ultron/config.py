@@ -284,7 +284,7 @@ class ConfigManager:
         if saved_prompt in {p.strip() for p in PREVIOUS_DEFAULT_SYSTEM_INSTRUCTIONS}:
             raw_data["system_instruction"] = DEFAULT_SYSTEM_INSTRUCTION
             changed = True
-            logger.info("Upgraded default system_instruction to v2.4.0 (Endiq + multi-action PC power controls).")
+            logger.info("Upgraded a recognized built-in system prompt to the current default.")
 
         if migrated_key and not self.credentials.has_gemini_api_key():
             try:

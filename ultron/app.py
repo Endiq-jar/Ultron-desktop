@@ -117,6 +117,9 @@ from .ui_theme import (
 
 logger = get_logger("app")
 
+LIVE_SCREEN_OBSERVATION_INTERVAL_SECONDS = 2.0
+LIVE_SCREEN_MAX_FRAMES_PER_MINUTE = int(60 / LIVE_SCREEN_OBSERVATION_INTERVAL_SECONDS)
+
 NAV_ITEMS: tuple[tuple[str, str], ...] = (
     ("home", "Home"),
     ("chat", "AI Chat"),
@@ -1078,7 +1081,7 @@ class UltronApp:
         self._render_active_conversation()
 
     def _toggle_screen_share(self) -> None:
-        """Start or stop session-only, consent-gated 1 FPS AI screen observation."""
+        """Start or stop session-only, consent-gated AI screen observation."""
         if self._screen_share_active:
             self._screen_share_active = False
             stop_event = getattr(self, "_live_screen_stop_event", None)
@@ -1092,9 +1095,9 @@ class UltronApp:
 
         approved = messagebox.askyesno(
             "Enable Live Screen Sharing",
-            "While enabled, ULTRON captures up to one desktop frame per second and sends each frame "
+            f"While enabled, ULTRON captures up to one desktop frame every {LIVE_SCREEN_OBSERVATION_INTERVAL_SECONDS:g} seconds and sends each frame "
             "in a separate vision request to the selected AI route. Configured fallback providers may "
-            "also receive frames. This can send up to 60 screenshots per minute and use substantial "
+            f"also receive frames. This can send up to {LIVE_SCREEN_MAX_FRAMES_PER_MINUTE} screenshots per minute and use substantial "
             "data or API quota. ULTRON does not save frames or add these observation requests to chat history. "
             "Observation replies are shown briefly in the status area; they cannot execute actions. "
             "Stopping prevents future captures and cancels the current request when supported; a frame "
@@ -1110,13 +1113,16 @@ class UltronApp:
         if self._btn_screen_share is not None:
             self._btn_screen_share.configure(text="Live Screen: ON · Stop")
         self._chat_status_lbl.configure(
-            text="Live AI screen view ON — sampling at up to 1 frame per second.",
+            text=(
+                f"Live AI screen view ON — every {LIVE_SCREEN_OBSERVATION_INTERVAL_SECONDS:g}s "
+                f"(up to {LIVE_SCREEN_MAX_FRAMES_PER_MINUTE} frames/min)."
+            ),
             fg=COLORS["warn"],
         )
         self._spawn(self._live_screen_worker, self._live_screen_stop_event)
 
     def _live_screen_worker(self, stop_event: threading.Event) -> None:
-        """Send transient desktop frames to the selected AI route at no more than 1 FPS."""
+        """Send transient desktop frames at two-second minimum intervals."""
         prompt = (
             "This is one frame from the user's explicitly enabled live desktop view. "
             "Describe only clearly visible, relevant screen content in one brief sentence. "
@@ -1158,7 +1164,10 @@ class UltronApp:
                 "live_screen_frame",
                 (stop_event, self._live_screen_frame_count, response.provider_badge, observation[:180]),
             )
-            stop_event.wait(max(0.0, 1.0 - (time.monotonic() - cycle_started)))
+            stop_event.wait(max(
+                0.0,
+                LIVE_SCREEN_OBSERVATION_INTERVAL_SECONDS - (time.monotonic() - cycle_started),
+            ))
 
     def _render_live_screen_frame(self, payload: tuple[threading.Event, int, str, str]) -> None:
         """Show a short observation without persisting a frame or transcript."""
@@ -2129,7 +2138,8 @@ class UltronApp:
             "[ULTRON GUI continuation] Continue my previous desktop task. "
             f"The last approved action was {prop.action}: {preview}. "
             f"It reported: {result}. Inspect the current screen image attached to this message. "
-            "Do not repeat completed work. Propose only the next needed GUI action(s), or tell me if the task is complete.",
+            "Keep working toward my original goal: do not stop at intermediate progress, do not repeat completed work, and propose only the next needed GUI action(s). "
+            "Say the task is complete only after verifying the screen; if blocked by approval, missing information, safety, or capability, explain what remains. Never bypass an approval gate.",
         )
         self._send_chat_message()
 

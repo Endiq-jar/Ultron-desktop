@@ -25,7 +25,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
-from . import AI_MODE_GEMINI, AI_MODE_HYBRID, AI_MODE_OLLAMA, AI_MODE_OPENROUTER
+from . import (
+    AI_MODE_GEMINI,
+    AI_MODE_HYBRID,
+    AI_MODE_OLLAMA,
+    AI_MODE_OPENROUTER,
+    TASK_COMPLETION_GUIDANCE,
+)
 from .arena_client import ArenaClient
 from .coding_agent import (
     BADGE_CLAUDE_CODE,
@@ -217,6 +223,10 @@ class UltronBrain:
             "",
         )
         context_additions: list[str] = []
+        # Enforce the completion contract even when the user keeps a custom system
+        # prompt; all exits still honor cancellation, approval, safety, and budgets.
+        if TASK_COMPLETION_GUIDANCE.strip() not in cfg.system_instruction:
+            context_additions.append(TASK_COMPLETION_GUIDANCE)
         research_intent = classify_research_request(latest_user_text)
         if research_intent is not None:
             if on_provider_notice is not None:

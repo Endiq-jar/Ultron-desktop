@@ -13,7 +13,12 @@ from unittest.mock import MagicMock
 import pytest
 
 from ultron.action_proposals import ActionProposal
-from ultron.app import NAV_ITEMS, UltronApp
+from ultron.app import (
+    LIVE_SCREEN_MAX_FRAMES_PER_MINUTE,
+    LIVE_SCREEN_OBSERVATION_INTERVAL_SECONDS,
+    NAV_ITEMS,
+    UltronApp,
+)
 from ultron.brain import UltronBrain
 from ultron.config import ConfigManager
 from ultron.credentials import CredentialStore
@@ -51,7 +56,7 @@ def test_continue_gui_task_sends_action_result_for_a_fresh_screen_frame() -> Non
     app._send_chat_message.assert_called_once_with()
 
 
-def test_live_screen_worker_sends_a_read_only_frame_at_one_fps(monkeypatch) -> None:
+def test_live_screen_worker_sends_a_read_only_frame_every_two_seconds(monkeypatch) -> None:
     class StopAfterWait:
         stopped = False
         waited_for = None
@@ -88,7 +93,10 @@ def test_live_screen_worker_sends_a_read_only_frame_at_one_fps(monkeypatch) -> N
     assert kwargs["cancel_event"] is stop_event
     assert app._emit.call_args.args[0] == "live_screen_frame"
     assert app._emit.call_args.args[1][1:] == (1, "GEMINI", "A browser window is open.")
-    assert stop_event.waited_for <= 1.0
+    assert stop_event.waited_for == pytest.approx(
+        LIVE_SCREEN_OBSERVATION_INTERVAL_SECONDS,
+        abs=0.1,
+    )
 
 
 def test_screen_share_is_session_opt_in_and_can_be_stopped(monkeypatch) -> None:
@@ -104,7 +112,7 @@ def test_screen_share_is_session_opt_in_and_can_be_stopped(monkeypatch) -> None:
 
     app._toggle_screen_share()
     assert not app._screen_share_active
-    assert "up to 60 screenshots per minute" in ask.call_args.args[1]
+    assert f"up to {LIVE_SCREEN_MAX_FRAMES_PER_MINUTE} screenshots per minute" in ask.call_args.args[1]
     assert "fallback providers may" in ask.call_args.args[1]
     app._btn_screen_share.configure.assert_not_called()
 
