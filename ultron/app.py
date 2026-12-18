@@ -78,6 +78,7 @@ from .consent_actions import (
 )
 from .core import apply_chat_thinking_mode
 from .credentials import sanitize_api_key
+from .desktop_control import capture_screen_attachment
 from .exceptions import (
     ActionSecurityError,
     ConfigError,
@@ -196,6 +197,9 @@ class UltronApp:
 
         # Multiple uploaded files staged for the next chat message (text, PDF, image, audio, video, Office, ZIP)
         self._attached_files: list[Attachment] = []
+        # Screen sharing is a visible, per-session opt-in; it resets off on restart.
+        self._screen_share_active = False
+        self._btn_screen_share: tk.Button | None = None
 
         # Page container & nav button references
         self._pages: dict[str, tk.Frame] = {}
@@ -983,7 +987,17 @@ class UltronApp:
             padx=9,
             pady=2,
             font=FONTS["badge"],
-        ).pack(side=tk.LEFT, padx=(0, 10))
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        self._btn_screen_share = make_button(
+            hint_row,
+            "Share Screen: Off",
+            self._toggle_screen_share,
+            variant="secondary",
+            padx=9,
+            pady=2,
+            font=FONTS["badge"],
+        )
+        self._btn_screen_share.pack(side=tk.LEFT, padx=(0, 10))
         tk.Label(
             hint_row,
             text="Task:",
@@ -1055,6 +1069,33 @@ class UltronApp:
 
         self._render_chat_sidebar()
         self._render_active_conversation()
+
+    def _toggle_screen_share(self) -> None:
+        """Opt in to one in-memory screen capture each time the user sends a chat message."""
+        if self._screen_share_active:
+            self._screen_share_active = False
+            if self._btn_screen_share is not None:
+                self._btn_screen_share.configure(text="Share Screen: Off")
+            self._chat_status_lbl.configure(text="Screen sharing stopped.", fg=COLORS["text_secondary"])
+            return
+
+        approved = messagebox.askyesno(
+            "Enable Screen Sharing",
+            "While enabled, ULTRON captures one current desktop image each time you press Send. "
+            "That image is attached to the message and may be sent to the selected cloud AI provider. "
+            "It is not recorded continuously or saved by screen sharing, and this setting turns off when ULTRON closes.\n\n"
+            "Enable screen sharing for this session?",
+            parent=self.root,
+        )
+        if not approved:
+            return
+        self._screen_share_active = True
+        if self._btn_screen_share is not None:
+            self._btn_screen_share.configure(text="Screen Share: ON · Stop")
+        self._chat_status_lbl.configure(
+            text="Screen sharing ON — a fresh screen image is attached on each Send. Click Stop to pause.",
+            fg=COLORS["warn"],
+        )
 
     def _toggle_chat_thinking(self) -> None:
         """Toggle deeper reasoning for upcoming chat turns without showing private reasoning."""
@@ -2004,6 +2045,16 @@ class UltronApp:
             return
         raw_text = self._chat_input.get("1.0", "end-1c").strip()
         attached_list = list(self._attached_files)
+        if self._screen_share_active:
+            try:
+                attached_list.append(capture_screen_attachment())
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                logger.warning("Could not capture the explicitly shared screen (%s).", type(exc).__name__)
+                self._chat_status_lbl.configure(
+                    text=f"Screen capture failed ({type(exc).__name__}); message was not sent.",
+                    fg=COLORS["err"],
+                )
+                return
         if not raw_text and not attached_list:
             self._chat_status_lbl.configure(text="Please enter a message or attach a file.", fg=COLORS["warn"])
             return
@@ -2037,7 +2088,7 @@ class UltronApp:
                 "size_bytes": attachment.size_bytes,
             }
             for attachment in attached_list
-            if attachment.kind == "image"
+            if attachment.kind == "image" and attachment.path
         ]
         msg = self.history.add_message(
             self.active_conv_id,
@@ -4505,6 +4556,7 @@ class UltronApp:
         if self._closing:
             return
         self._closing = True
+        self._screen_share_active = False
         logger.info("Shutting down ULTRONLLM cleanly...")
 
         if self._chat_cancel is not None:

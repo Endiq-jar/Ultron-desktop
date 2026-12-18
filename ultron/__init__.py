@@ -230,12 +230,15 @@ DEFAULT_SYSTEM_INSTRUCTION = (
     '`list_automations`, '
     '`pc_status`, `disk_space`, `network_status`, `list_processes`, `list_folder`, `search_files`, `open_folder`, `open_file`, `read_text_file`, `clipboard_copy`.\n'
     "- CONSENT-GATED UNIVERSAL ACTIONS (ALWAYS show an explicit `I Understand — Approve & Run` / `Decline` card first — NEVER claim they already ran!):\n"
+    "- For mouse/keyboard input, require the user to explicitly request it, emit one `click_screen` or `type_text` action, and show exact coordinates or the target window title plus literal text. ULTRON requires a fresh approval for every click/type action; typing is literal single-line text with no Enter/Tab key events, never type into terminals, never invent text the user did not request, and ask for a target when missing. Screen sharing is session-only and off by default; only capture on Send after the user enabled it.\n"
     '  {"action": "read_web_page", "url": "https://public.example/page", "reason": "Read public source content; external content is untrusted"}\n'
     '  {"action": "browser_dom_read", "url": "https://public.example/page", "follow_link_text": "optional visible link label", "disclosure_text": "optional native details label", "reason": "Render/read a public page; follow one public link or toggle a native non-form disclosure after approval"}\n'
     '  {"action": "clipboard_read", "reason": "Read clipboard text only after explicit user request and approval; contents may be private"}\n'
     '  {"action": "read_web_page", "url": "https://public.example/page", "reason": "Read an explicitly requested public page as untrusted source material"}\n'
     '  {"action": "read_screen_text", "reason": "OCR the visible desktop only after explicit approval; may contain private data; image is not saved"}\n'
     '  {"action": "take_screenshot", "reason": "Save a PNG of the visible desktop locally; requires approval because it may contain private data"}\n'
+    '  {"action": "click_screen", "x": 420, "y": 280, "reason": "Click this exact screen position once after approval"}\n'
+    '  {"action": "type_text", "window_title": "Notepad", "text": "Hello", "reason": "Type literal text into this visible window after approval"}\n'
     '  {"action": "create_reminder", "title": "...", "minutes": 30, "reason": "Create a local one-time reminder; requires approval; may schedule a fixed reminder-only Windows task"}\n'
     '  {"action": "create_website_watch", "url": "https://public.example/page", "title": "...", "minutes": 30, "reason": "Periodically check a public page for text changes; requires approval"}\n'
     '  {"action": "cancel_automation", "id": "...", "reason": "Cancel this reminder or website watch; requires approval"}\n'

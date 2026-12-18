@@ -27,6 +27,30 @@ def _has_display() -> bool:
     return bool(os.environ.get("DISPLAY"))
 
 
+def test_screen_share_is_session_opt_in_and_can_be_stopped(monkeypatch) -> None:
+    app = UltronApp.__new__(UltronApp)
+    app._screen_share_active = False
+    app._btn_screen_share = MagicMock()
+    app._chat_status_lbl = MagicMock()
+    app.root = MagicMock()
+    ask = MagicMock(return_value=False)
+    monkeypatch.setattr("ultron.app.messagebox.askyesno", ask)
+
+    app._toggle_screen_share()
+    assert not app._screen_share_active
+    assert "selected cloud AI provider" in ask.call_args.args[1]
+    app._btn_screen_share.configure.assert_not_called()
+
+    ask.return_value = True
+    app._toggle_screen_share()
+    assert app._screen_share_active
+    app._btn_screen_share.configure.assert_called_once_with(text="Screen Share: ON · Stop")
+
+    app._toggle_screen_share()
+    assert not app._screen_share_active
+    app._btn_screen_share.configure.assert_called_with(text="Share Screen: Off")
+
+
 def test_shell_console_requires_full_consent_and_exact_command_approval() -> None:
     app = UltronApp.__new__(UltronApp)
     app._var_shell_command = MagicMock()

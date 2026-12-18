@@ -1,7 +1,16 @@
 """Sensitive desktop capabilities remain approval-gated."""
 from __future__ import annotations
 
+import base64
+import sys
+from types import ModuleType, SimpleNamespace
+
 from ultron.action_proposals import extract_proposals
+from ultron.desktop_control import (
+    capture_screen_attachment,
+    click_screen,
+    type_into_window,
+)
 from ultron.pc_power import clipboard_read, read_screen_text, take_screenshot
 from ultron.security import PermissionLevel
 
@@ -47,6 +56,70 @@ def test_screenshot_capture_requires_confirmation() -> None:
     result = take_screenshot(confirmed=False)
     assert not result.ok
     assert "approval" in result.message.lower()
+
+
+def test_shared_screen_frame_is_in_memory_only(monkeypatch) -> None:
+    class FakeImage:
+        def thumbnail(self, _size) -> None:
+            pass
+
+        def save(self, output, *, format, optimize) -> None:
+            assert format == "PNG"
+            assert optimize is True
+            output.write(b"fake PNG image")
+
+        def close(self) -> None:
+            pass
+
+    fake_pil = ModuleType("PIL")
+    fake_pil.ImageGrab = SimpleNamespace(grab=FakeImage)
+    monkeypatch.setitem(sys.modules, "PIL", fake_pil)
+
+    frame = capture_screen_attachment()
+    assert frame.name == "current-screen.png"
+    assert frame.kind == "image"
+    assert frame.path == ""
+    assert base64.b64decode(frame.base64_data) == b"fake PNG image"
+
+
+def test_mouse_click_and_keyboard_typing_require_fresh_action_approval() -> None:
+    _, click = extract_proposals(
+        '```ultron-action\n{"action":"click_screen","x":125,"y":240}\n```'
+    )
+    assert len(click) == 1
+    assert click[0].permission == PermissionLevel.CONFIRMATION_REQUIRED
+    assert click[0].preview == "Single left click at x=125, y=240"
+    assert "approval" in click_screen(125, 240, confirmed=False).message.lower()
+
+    _, typing = extract_proposals(
+        '```ultron-action\n{"action":"type_text","window_title":"Notepad","text":"Hello"}\n```'
+    )
+    assert len(typing) == 1
+    assert typing[0].permission == PermissionLevel.CONFIRMATION_REQUIRED
+    assert "Hello" in typing[0].preview
+    assert "approval" in type_into_window("Hello", "Notepad", confirmed=False).message.lower()
+
+
+def test_click_and_type_reject_invalid_or_shell_targets() -> None:
+    _, bad_coordinate = extract_proposals(
+        '```ultron-action\n{"action":"click_screen","x":true,"y":1}\n```'
+    )
+    assert bad_coordinate[0].permission == PermissionLevel.DENIED
+
+    _, missing_window = extract_proposals(
+        '```ultron-action\n{"action":"type_text","text":"Hello"}\n```'
+    )
+    assert missing_window[0].permission == PermissionLevel.DENIED
+
+    _, shell_target = extract_proposals(
+        '```ultron-action\n{"action":"type_text","window_title":"Windows Terminal","text":"whoami"}\n```'
+    )
+    assert shell_target[0].permission == PermissionLevel.DENIED
+
+    _, multiline = extract_proposals(
+        '```ultron-action\n{"action":"type_text","window_title":"Notepad","text":"line 1\\nline 2"}\n```'
+    )
+    assert multiline[0].permission == PermissionLevel.DENIED
 
 
 def test_web_page_read_proposal_checks_url_and_labels_external_text_untrusted(monkeypatch) -> None:

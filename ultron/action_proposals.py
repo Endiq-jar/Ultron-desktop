@@ -53,6 +53,7 @@ from .consent_actions import (
     save_ai_file_artifact,
     write_any_text_file,
 )
+from .desktop_control import click_screen, type_into_window
 from .file_io import _validate_public_http_url, download_url_to_downloads
 from .pc_power import (
     analyze_cleanup,
@@ -142,6 +143,8 @@ _TYPED_CATALOG_ACTIONS: frozenset[str] = frozenset({
     "media_control",
     "set_brightness",
     "take_screenshot",
+    "click_screen",
+    "type_text",
     "minimize_all",
     "lock_pc",
     "cancel_shutdown",
@@ -714,6 +717,72 @@ def _build_proposal(data: dict[str, Any], *, allow_consented_commands: bool = Tr
             preview="Disable all currently enabled Task Manager Startup Apps entries",
             raw_params=data,
             executor=lambda confirmed: disable_all_startup_apps(confirmed=confirmed),
+        )
+
+    if action == "click_screen":
+        x, y = data.get("x"), data.get("y")
+        if (
+            isinstance(x, bool) or isinstance(y, bool)
+            or not isinstance(x, int) or not isinstance(y, int)
+            or x < 0 or y < 0
+        ):
+            return ActionProposal(
+                action=action, title="Invalid screen coordinates", permission=PermissionLevel.DENIED,
+                reason="Click requires non-negative whole-number x/y coordinates from the current screen.",
+                preview="", raw_params=data, status="denied",
+            )
+        return ActionProposal(
+            action=action,
+            title="Click Screen Position",
+            permission=PermissionLevel.CONFIRMATION_REQUIRED,
+            reason=(f"{ai_reason} — " if ai_reason else "")
+            + "Sends one left click to the exact screen coordinates shown. Review the current screen first.",
+            preview=f"Single left click at x={x}, y={y}",
+            raw_params=data,
+            executor=lambda confirmed, px=x, py=y: click_screen(px, py, confirmed=confirmed),
+        )
+
+    if action == "type_text":
+        text = data.get("text")
+        raw_title = data.get("window_title")
+        title = raw_title.strip() if isinstance(raw_title, str) else ""
+        if not isinstance(text, str) or not text.strip() or not title:
+            return ActionProposal(
+                action=action, title="Incomplete typing request", permission=PermissionLevel.DENIED,
+                reason="Typing requires non-empty literal text and a specific visible target window title.",
+                preview="", raw_params=data, status="denied",
+            )
+        if len(text) > 2_000 or any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+            return ActionProposal(
+                action=action, title="Blocked typing request", permission=PermissionLevel.DENIED,
+                reason="Text exceeds the 2,000-character limit or contains control characters; Enter and Tab input are not supported.",
+                preview=title[:160], raw_params=data, status="denied",
+            )
+        target_lower = title.casefold().strip()
+        if len(title) > 160 or target_lower in {"cmd", "pwsh", "powershell", "bash", "zsh", "wsl"} or any(
+            term in target_lower
+            for term in ("powershell", "command prompt", "cmd.exe", "git bash", "windows terminal", "terminal", "shell")
+        ):
+            return ActionProposal(
+                action=action, title="Blocked typing target", permission=PermissionLevel.DENIED,
+                reason="ULTRON will not type into a command shell or terminal; use the reviewed command action instead.",
+                preview=title[:160], raw_params=data, status="denied",
+            )
+        denied = evaluate_text_for_denial(text)
+        if denied is not None:
+            return ActionProposal(
+                action=action, title="Blocked text content", permission=PermissionLevel.DENIED,
+                reason=denied.reason, preview=title[:160], raw_params=data, status="denied",
+            )
+        return ActionProposal(
+            action=action,
+            title="Type Text into Window",
+            permission=PermissionLevel.CONFIRMATION_REQUIRED,
+            reason=(f"{ai_reason} — " if ai_reason else "")
+            + "ULTRON will focus exactly one visible window matching this title and type literal text only. Shell windows are blocked.",
+            preview=f"Target window: {title}\n\nExact text to type:\n{text}",
+            raw_params=data,
+            executor=lambda confirmed, value=text, target=title: type_into_window(value, target, confirmed=confirmed),
         )
 
     if action == "read_screen_text":
