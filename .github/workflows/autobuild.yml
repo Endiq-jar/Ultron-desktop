@@ -82,15 +82,27 @@ jobs:
       - name: Run Tk image-gallery integration test
         run: python -m pytest -q tests/test_image_viewer.py
       - name: Run Windows desktop UI smoke tests
-        run: >-
-          python -m pytest -q
-          tests/test_app_smoke.py
-          tests/test_bugfixes_v261.py::test_ui_tilde_fence_and_xml_pc_status_end_to_end
-          tests/test_coding_agent.py::test_ui_v26_coding_config_card
-          tests/test_file_io_and_consent.py::test_ui_v25_upload_download_and_consent_cards
-          tests/test_openrouter_and_routing.py::test_ui_v23_openrouter_and_task_selector
-          tests/test_pc_power_and_multiaction.py::test_ui_multi_action_plan_safe_auto_and_risky_button
-          tests/test_v21_features.py::test_ui_v22_instant_safe_vs_risky_button_and_delta_stream
+        shell: pwsh
+        run: |
+          $pytestArgs = @(
+            "-m", "pytest", "-q", "--tb=short",
+            "tests/test_app_smoke.py",
+            "tests/test_bugfixes_v261.py::test_ui_tilde_fence_and_xml_pc_status_end_to_end",
+            "tests/test_coding_agent.py::test_ui_v26_coding_config_card",
+            "tests/test_file_io_and_consent.py::test_ui_v25_upload_download_and_consent_cards",
+            "tests/test_openrouter_and_routing.py::test_ui_v23_openrouter_and_task_selector",
+            "tests/test_pc_power_and_multiaction.py::test_ui_multi_action_plan_safe_auto_and_risky_button",
+            "tests/test_v21_features.py::test_ui_v22_instant_safe_vs_risky_button_and_delta_stream"
+          )
+          & python @pytestArgs *> ui-smoke.log
+          $testExitCode = $LASTEXITCODE
+          Get-Content ui-smoke.log | Out-Host
+          if ($testExitCode -ne 0) {
+            $details = (Get-Content ui-smoke.log -Tail 25) -join " | "
+            $details = $details.Replace("%", "%25").Replace("`r", "%0D").Replace("`n", "%0A").Replace(":", "%3A").Replace(",", "%2C")
+            Write-Output "::error title=Windows desktop UI smoke failure::$details"
+          }
+          exit $testExitCode
       - name: Install PyInstaller
         run: python -m pip install "pyinstaller>=6.10,<7"
       - name: Build Windows application bundle
