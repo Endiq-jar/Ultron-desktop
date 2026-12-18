@@ -77,8 +77,18 @@ def click_screen(x: int, y: int, *, confirmed: bool = False) -> ActionResult:
 def _find_visible_window(user32: Any, title_query: str) -> int:
     """Find exactly one visible top-level window whose title contains the query."""
     matches: list[int] = []
+    from ctypes import wintypes
+
     callback_type = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
-    enum_callback = callback_type(ctypes.c_int, ctypes.c_void_p, ctypes.c_ssize_t)
+    enum_callback = callback_type(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    user32.GetWindowTextLengthW.restype = ctypes.c_int
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.EnumWindows.argtypes = [enum_callback, wintypes.LPARAM]
+    user32.EnumWindows.restype = wintypes.BOOL
 
     def visit(hwnd: int, _lparam: int) -> bool:
         try:
@@ -115,10 +125,18 @@ def type_into_window(text: str, window_title: str, *, confirmed: bool = False) -
 
     try:
         user32 = _windows_user32()
+        from ctypes import wintypes
+
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.ShowWindow.restype = wintypes.BOOL
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        user32.SetForegroundWindow.restype = wintypes.BOOL
+        user32.GetForegroundWindow.argtypes = []
+        user32.GetForegroundWindow.restype = wintypes.HWND
         hwnd = _find_visible_window(user32, window_title.strip())
         user32.ShowWindow(hwnd, 9)  # SW_RESTORE; no elevation or security bypass.
         user32.SetForegroundWindow(hwnd)
-        if int(user32.GetForegroundWindow()) != hwnd:
+        if int(user32.GetForegroundWindow() or 0) != hwnd:
             return ActionResult(ok=False, message="Windows did not focus the requested target window; no text was typed.")
 
         # Send Unicode key events, never shell commands or clipboard contents.
@@ -154,7 +172,10 @@ def type_into_window(text: str, window_title: str, *, confirmed: bool = False) -
                 events.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(0, unit, KEYEVENTF_UNICODE, 0, 0)))
                 events.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, 0)))
 
-        sent = int(user32.SendInput(len(events), (INPUT * len(events))(*events), ctypes.sizeof(INPUT)))
+        user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+        user32.SendInput.restype = wintypes.UINT
+        input_batch = (INPUT * len(events))(*events)
+        sent = int(user32.SendInput(len(events), input_batch, ctypes.sizeof(INPUT)))
         if sent != len(events):
             return ActionResult(ok=False, message="Windows accepted only part of the typing request.")
         return ActionResult(ok=True, message=f"Typed {len(text)} character(s) into the approved window.")
