@@ -2,7 +2,7 @@
 
 Supports multi-file uploads with stdlib-only extraction (zero mandatory deps):
 - Text, Markdown, code, config, JSON, CSV, logs (secret-redacted)
-- Images (PNG/JPG/WEBP/GIF/BMP -> base64 inline data for multimodal providers)
+- Images (PNG/JPG/WEBP/GIF/BMP inline; AVIF is safely decoded and normalized to PNG)
 - PDFs (inline base64 for Gemini/OpenRouter + optional pypdf text extraction)
 - Audio & video (inline base64 within safe size caps)
 - Office OOXML (.docx, .xlsx, .pptx) & .zip archives (stdlib zipfile + XML text)
@@ -74,7 +74,7 @@ TEXT_EXTENSIONS: frozenset[str] = frozenset({
     ".swift", ".kt", ".bat", ".cmd", ".ps1", ".sh", ".sql", ".r", ".lua",
 })
 
-IMAGE_EXTENSIONS: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"})
+IMAGE_EXTENSIONS: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".avif"})
 AUDIO_EXTENSIONS: frozenset[str] = frozenset({".mp3", ".wav", ".ogg", ".m4a", ".flac", ".aac"})
 VIDEO_EXTENSIONS: frozenset[str] = frozenset({".mp4", ".webm", ".mov", ".avi", ".mkv", ".m4v"})
 OFFICE_EXTENSIONS: frozenset[str] = frozenset({".docx", ".xlsx", ".pptx"})
@@ -284,15 +284,37 @@ def load_attachment(file_path: str | Path) -> Attachment:
     if ext in IMAGE_EXTENSIONS:
         if size > MAX_IMAGE_BYTES:
             raise ValueError(f"Image '{target.name}' is {size / 1e6:.1f} MB (max {MAX_IMAGE_BYTES // (1024 * 1024)} MB).")
-        b64 = base64.b64encode(target.read_bytes()).decode("ascii")
+        if ext == ".avif":
+            # Normalize AVIF to PNG because multimodal endpoints do not consistently accept AVIF.
+            # The shared decoder enforces pixel/frame limits before this conversion.
+            from io import BytesIO
+
+            from .image_processing import load_image_preview
+
+            preview = load_image_preview(target)
+            try:
+                with BytesIO() as output:
+                    preview.image.save(output, format="PNG")
+                    image_bytes = output.getvalue()
+            finally:
+                preview.image.close()
+            if len(image_bytes) > MAX_IMAGE_BYTES:
+                raise ValueError("Decoded AVIF exceeds the safe inline PNG size limit.")
+            mime_type = "image/png"
+            note = "AVIF attachment converted to PNG for multimodal compatibility."
+        else:
+            image_bytes = target.read_bytes()
+            mime_type = mime if mime.startswith("image/") else f"image/{ext.lstrip('.')}"
+            note = "Attached image (sent inline to multimodal models)."
+        b64 = base64.b64encode(image_bytes).decode("ascii")
         return Attachment(
             name=target.name,
             path=str(target),
-            mime_type=mime if mime.startswith("image/") else f"image/{ext.lstrip('.')}",
+            mime_type=mime_type,
             size_bytes=size,
             kind="image",
             base64_data=b64,
-            note="Attached image (sent inline to multimodal models).",
+            note=note,
         )
 
     # PDFs (inline base64 + optional text extraction fallback)

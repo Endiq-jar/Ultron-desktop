@@ -1398,8 +1398,8 @@ class UltronApp:
         paths = filedialog.askopenfilenames(
             title="Upload File(s) to ULTRONLLM AI",
             filetypes=[
-                ("All Supported", "*.md *.txt *.pdf *.png *.jpg *.jpeg *.webp *.gif *.docx *.xlsx *.pptx *.csv *.json *.py *.js *.ts *.html *.css *.zip *.mp3 *.wav *.mp4 *.webm *.log"),
-                ("Images", "*.png *.jpg *.jpeg *.webp *.gif *.bmp"),
+                ("All Supported", "*.md *.txt *.pdf *.png *.jpg *.jpeg *.webp *.gif *.bmp *.avif *.docx *.xlsx *.pptx *.csv *.json *.py *.js *.ts *.html *.css *.zip *.mp3 *.wav *.mp4 *.webm *.log"),
+                ("Images", "*.png *.jpg *.jpeg *.webp *.gif *.bmp *.avif"),
                 ("Documents & Office", "*.pdf *.docx *.xlsx *.pptx *.md *.txt *.csv *.json"),
                 ("Audio & Video", "*.mp3 *.wav *.ogg *.m4a *.flac *.mp4 *.webm *.mov"),
                 ("Code & Config", "*.py *.js *.ts *.html *.css *.yaml *.yml *.toml *.ini *.bat *.ps1 *.sh *.sql"),

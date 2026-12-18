@@ -20,7 +20,7 @@ def open_image_gallery(parent: tk.Misc, paths: Sequence[str | Path], start_index
     try:
         from PIL import Image, ImageTk
     except ImportError:
-        messagebox.showinfo("Image preview unavailable", "Install Pillow (`pip install Pillow`) to preview JPEG/WebP and use the image gallery.", parent=parent)
+        messagebox.showinfo("Image preview unavailable", "Install Pillow (`pip install Pillow`) to preview images, including AVIF when codec support is available.", parent=parent)
         return
 
     window = tk.Toplevel(parent)
