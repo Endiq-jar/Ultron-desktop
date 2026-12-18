@@ -260,9 +260,9 @@ class UltronApp:
     def _configure_window(self) -> None:
         self.root.title(f"{APP_NAME} — {APP_TAGLINE}")
         self.root.configure(bg=COLORS["bg_root"])
-        self.root.geometry("1024x680")
-        # Fit common 800x600-era displays while keeping the main chat usable.
-        self.root.minsize(800, 540)
+        self.root.geometry("1180x760")
+        # Start with room for the new visual hierarchy while remaining usable on compact displays.
+        self.root.minsize(900, 600)
 
         # Load application window icon safely
         icon_png = ASSETS_DIR / "ultron_icon.png"
@@ -283,45 +283,41 @@ class UltronApp:
         self.shell = tk.Frame(self.root, bg=c["bg_root"])
         self.shell.pack(fill=tk.BOTH, expand=True)
 
-        # ---- Sidebar ----
+        # ---- Sidebar / primary navigation ----
         sidebar = tk.Frame(
             self.shell,
             bg=c["bg_sidebar"],
-            width=184,
+            width=216,
             highlightthickness=1,
             highlightbackground=c["border"],
         )
         sidebar.pack(side=tk.LEFT, fill=tk.Y)
         sidebar.pack_propagate(False)
 
-        brand_frame = tk.Frame(sidebar, bg=c["bg_sidebar"], padx=16, pady=18)
+        brand_frame = tk.Frame(sidebar, bg=c["bg_sidebar"], padx=17, pady=22)
         brand_frame.pack(fill=tk.X)
-
-        mark_png = ASSETS_DIR / "ultron_mark.png"
-        if mark_png.exists():
-            try:
-                self._logo_photo = tk.PhotoImage(file=str(mark_png)).subsample(1, 1)
-                lbl_logo = tk.Label(brand_frame, image=self._logo_photo, bg=c["bg_sidebar"], width=36, height=36)
-                lbl_logo.pack(side=tk.LEFT, padx=(0, 10))
-            except tk.TclError:
-                draw_ultron_canvas_mark(brand_frame, size=34, bg=c["bg_sidebar"]).pack(side=tk.LEFT, padx=(0, 10))
-        else:
-            draw_ultron_canvas_mark(brand_frame, size=34, bg=c["bg_sidebar"]).pack(side=tk.LEFT, padx=(0, 10))
-
+        draw_ultron_canvas_mark(brand_frame, size=42, bg=c["bg_sidebar"]).pack(side=tk.LEFT, padx=(0, 11))
         brand_text = tk.Frame(brand_frame, bg=c["bg_sidebar"])
         brand_text.pack(side=tk.LEFT, fill=tk.X)
         tk.Label(brand_text, text=APP_NAME, bg=c["bg_sidebar"], fg=c["text_primary"], font=FONTS["brand"]).pack(anchor="w")
-        tk.Label(brand_text, text="Windows AI Assistant", bg=c["bg_sidebar"], fg=c["accent_hover"], font=FONTS["badge"]).pack(anchor="w")
+        tk.Label(brand_text, text="DESKTOP INTELLIGENCE", bg=c["bg_sidebar"], fg=c["accent_cyan"], font=FONTS["badge"]).pack(anchor="w", pady=(2, 0))
 
-        tk.Frame(sidebar, bg=c["border"], height=1).pack(fill=tk.X, padx=14, pady=(0, 10))
+        tk.Frame(sidebar, bg=c["border"], height=1).pack(fill=tk.X, padx=15, pady=(0, 13))
+        tk.Label(
+            sidebar, text="WORKSPACE", bg=c["bg_sidebar"], fg=c["text_muted"],
+            font=FONTS["badge"], anchor="w",
+        ).pack(fill=tk.X, padx=19, pady=(0, 7))
 
         nav_frame = tk.Frame(sidebar, bg=c["bg_sidebar"], padx=10)
         nav_frame.pack(fill=tk.BOTH, expand=True)
-
+        nav_marks = {
+            "home": "⌂", "chat": "◈", "status": "▥", "apps": "▦", "files": "⌕",
+            "commands": ">_", "providers": "◎", "memory": "◌", "settings": "⚙", "about": "i",
+        }
         for key, label in NAV_ITEMS:
             btn = tk.Button(
                 nav_frame,
-                text=f"   {label}",
+                text=f"{nav_marks.get(key, '•')}    {label}",
                 anchor="w",
                 command=lambda k=key: self.show_page(k),
                 bg=c["bg_sidebar"],
@@ -330,34 +326,40 @@ class UltronApp:
                 activeforeground=c["text_primary"],
                 relief=tk.FLAT,
                 bd=0,
-                highlightthickness=0,
+                highlightthickness=1,
+                highlightbackground=c["bg_sidebar"],
+                highlightcolor=c["accent"],
                 cursor="hand2",
                 font=FONTS["body"],
-                padx=10,
-                pady=9,
+                padx=12,
+                pady=10,
             )
             btn.pack(fill=tk.X, pady=2)
             self._nav_buttons[key] = btn
 
-        # Footer inside sidebar: mode pill + version
-        tk.Frame(sidebar, bg=c["border"], height=1).pack(fill=tk.X, padx=14, pady=(8, 10))
-        sb_footer = tk.Frame(sidebar, bg=c["bg_sidebar"], padx=16, pady=10)
+        # Footer retains the active AI mode and build information in a quieter utility area.
+        tk.Frame(sidebar, bg=c["border"], height=1).pack(fill=tk.X, padx=15, pady=(8, 10))
+        sb_footer = tk.Frame(sidebar, bg=c["bg_sidebar"], padx=18, pady=13)
         sb_footer.pack(fill=tk.X)
+        tk.Label(sb_footer, text="ACTIVE PROFILE", bg=c["bg_sidebar"], fg=c["text_muted"], font=FONTS["badge"]).pack(anchor="w", pady=(0, 4))
         self._sidebar_mode_lbl = tk.Label(
             sb_footer,
             text="MODE: —",
-            bg=c["bg_sidebar"],
-            fg=c["text_secondary"],
-            font=FONTS["badge"],
+            bg=c["accent_muted"],
+            fg=c["accent_violet"],
+            font=FONTS["small_bold"],
+            padx=8,
+            pady=5,
+            anchor="w",
         )
-        self._sidebar_mode_lbl.pack(anchor="w")
+        self._sidebar_mode_lbl.pack(anchor="w", fill=tk.X)
         tk.Label(
             sb_footer,
-            text=f"v{APP_VERSION}  |  Python {platform.python_version()}",
+            text=f"v{APP_VERSION}  ·  Python {platform.python_version()}",
             bg=c["bg_sidebar"],
             fg=c["text_muted"],
             font=FONTS["badge"],
-        ).pack(anchor="w", pady=(3, 0))
+        ).pack(anchor="w", pady=(7, 0))
 
         # ---- Right Main Area ----
         main_col = tk.Frame(self.shell, bg=c["bg_root"])
@@ -367,10 +369,10 @@ class UltronApp:
         header = tk.Frame(
             main_col,
             bg=c["bg_header"],
-            height=56,
+            height=64,
             highlightthickness=1,
             highlightbackground=c["border"],
-            padx=22,
+            padx=24,
         )
         header.pack(fill=tk.X)
         header.pack_propagate(False)
@@ -396,8 +398,8 @@ class UltronApp:
             right_hdr,
             text="",
             bg=c["bg_header"],
-            fg=c["text_muted"],
-            font=FONTS["small"],
+            fg=c["accent_cyan"],
+            font=FONTS["small_bold"],
         )
         self._header_page_lbl.pack(side=tk.LEFT, padx=(0, 14), pady=16)
 
@@ -509,9 +511,15 @@ class UltronApp:
 
         for k, btn in self._nav_buttons.items():
             if k == page_key:
-                btn.configure(bg=c["accent_muted"], fg=c["text_primary"], font=FONTS["body_bold"])
+                btn.configure(
+                    bg=c["accent_muted"], fg=c["accent_violet"],
+                    highlightbackground=c["border_accent"], font=FONTS["body_bold"],
+                )
             else:
-                btn.configure(bg=c["bg_sidebar"], fg=c["text_secondary"], font=FONTS["body"])
+                btn.configure(
+                    bg=c["bg_sidebar"], fg=c["text_secondary"],
+                    highlightbackground=c["bg_sidebar"], font=FONTS["body"],
+                )
 
         label = dict(NAV_ITEMS).get(page_key, "")
         self._header_page_lbl.configure(text=label.upper())
@@ -677,8 +685,17 @@ class UltronApp:
             self._chat_status_lbl.configure(text=redact_secrets(message)[:90], fg=COLORS["err"])
 
     def _page_header(self, parent: tk.Misc, title: str, subtitle: str) -> None:
-        tk.Label(parent, text=title, bg=COLORS["bg_root"], fg=COLORS["text_primary"], font=FONTS["title"]).pack(anchor="w")
-        tk.Label(parent, text=subtitle, bg=COLORS["bg_root"], fg=COLORS["text_secondary"], font=FONTS["body"]).pack(anchor="w", pady=(2, 16))
+        heading_row = tk.Frame(parent, bg=COLORS["bg_root"])
+        heading_row.pack(anchor="w", fill=tk.X)
+        tk.Frame(heading_row, bg=COLORS["accent_cyan"], width=3, height=26).pack(side=tk.LEFT, padx=(0, 11), pady=2)
+        tk.Label(
+            heading_row, text=title, bg=COLORS["bg_root"], fg=COLORS["text_primary"],
+            font=FONTS["title"],
+        ).pack(side=tk.LEFT, anchor="w")
+        tk.Label(
+            parent, text=subtitle, bg=COLORS["bg_root"], fg=COLORS["text_secondary"],
+            font=FONTS["body"], wraplength=900, justify="left",
+        ).pack(anchor="w", pady=(5, 17))
 
     # ------------------------------------------------------------------
     # Page 1: Home
@@ -695,10 +712,15 @@ class UltronApp:
         hero.pack(fill=tk.X, pady=(0, 18))
         hero_top = tk.Frame(hero, bg=c["bg_card"])
         hero_top.pack(fill=tk.X)
-        tk.Label(hero_top, text=f"{APP_NAME}", bg=c["bg_card"], fg=c["text_primary"], font=(FONTS["title"][0], 24, "bold")).pack(side=tk.LEFT)
+        hero_identity = tk.Frame(hero_top, bg=c["bg_card"])
+        hero_identity.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        draw_ultron_canvas_mark(hero_identity, size=56, bg=c["bg_card"]).pack(side=tk.LEFT, padx=(0, 14))
+        hero_copy = tk.Frame(hero_identity, bg=c["bg_card"])
+        hero_copy.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(hero_copy, text=APP_NAME, bg=c["bg_card"], fg=c["text_primary"], font=(FONTS["title"][0], 24, "bold")).pack(anchor="w")
+        tk.Label(hero_copy, text=APP_TAGLINE, bg=c["bg_card"], fg=c["accent_cyan"], font=FONTS["subheading"]).pack(anchor="w", pady=(2, 0))
         self._home_status_badge = make_badge(hero_top, "CHECKING", "muted")
-        self._home_status_badge.pack(side=tk.RIGHT, pady=4)
-        tk.Label(hero, text=APP_TAGLINE, bg=c["bg_card"], fg=c["accent_hover"], font=FONTS["subheading"]).pack(anchor="w", pady=(2, 8))
+        self._home_status_badge.pack(side=tk.RIGHT, anchor="n", pady=4)
         tk.Label(
             hero,
             text="Hybrid desktop intelligence with Google Gemini, Groq, OpenRouter, local Ollama fallback, and safe, allowlisted Windows control.",
