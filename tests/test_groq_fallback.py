@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 
-from ultron.brain import BADGE_HYBRID_FALLBACK, BrainResponse, UltronBrain
+from ultron.brain import BADGE_HYBRID_FALLBACK, UltronBrain
 from ultron.config import ConfigManager, UltronConfig
 from ultron.credentials import CredentialStore
 from ultron.exceptions import ModelUnavailableError, ProviderError
@@ -73,14 +73,13 @@ def test_groq_tries_discovered_models_until_one_succeeds() -> None:
     client.close()
 
 
-def test_hybrid_falls_back_gemini_to_groq_before_openrouter(tmp_path: Path) -> None:
+def test_hybrid_skips_openrouter_when_not_configured_then_uses_groq(tmp_path: Path) -> None:
     store = CredentialStore(tmp_path, use_system_store=False)
     manager = ConfigManager(tmp_path, credential_store=store)
     manager.save(
         UltronConfig(ai_mode="hybrid", local_ai_enabled=False),
         new_gemini_api_key="AIzaSyHYBRIDKEY1234567890abcdefghijkl",
         new_groq_api_key="groq-test-secret",
-        new_openrouter_api_key="sk-or-test-secret",
     )
     gemini = MagicMock()
     gemini.get_cached_free_models.return_value = ["gemini-2.5-flash"]
@@ -109,7 +108,7 @@ def test_hybrid_falls_back_gemini_to_groq_before_openrouter(tmp_path: Path) -> N
     brain.close()
 
 
-def test_hybrid_falls_from_groq_to_openrouter_in_order(tmp_path: Path) -> None:
+def test_hybrid_falls_from_openrouter_to_groq_in_order(tmp_path: Path) -> None:
     store = CredentialStore(tmp_path, use_system_store=False)
     manager = ConfigManager(tmp_path, credential_store=store)
     manager.save(
@@ -125,27 +124,23 @@ def test_hybrid_falls_from_groq_to_openrouter_in_order(tmp_path: Path) -> None:
     )
     groq = MagicMock()
     groq.get_cached_models.return_value = ["llama-3.3-70b-versatile"]
-    groq.generate_chat.side_effect = ProviderError(
-        "Groq quota exhausted", provider="groq"
+    groq.generate_chat.return_value = GroqResponse(
+        "Groq answered", "llama-3.3-70b-versatile"
     )
     brain = UltronBrain(
         manager, gemini_client=gemini, groq_client=groq, openrouter_client=MagicMock()
     )
     brain._call_openrouter = MagicMock(
-        return_value=BrainResponse(
-            text="OpenRouter answered",
-            provider="openrouter",
-            provider_badge="HYBRID FALLBACK",
-            model="provider/model:free",
-        )
+        side_effect=ProviderError("OpenRouter unavailable", provider="openrouter")
     )
 
     result = brain.ask([{"role": "user", "content": "hello"}])
 
-    assert result.text == "OpenRouter answered"
-    assert result.provider == "openrouter"
-    groq.generate_chat.assert_called_once()
+    assert result.text == "Groq answered"
+    assert result.provider == "groq"
+    assert result.fallback_used
     brain._call_openrouter.assert_called_once()
+    groq.generate_chat.assert_called_once()
     brain.close()
 
 
@@ -226,7 +221,7 @@ def test_gemini_does_not_mix_partial_stream_before_model_fallback() -> None:
     try:
         with pytest.raises(ProviderError, match="stream interrupted"):
             client.generate_chat(
-                api_key="test-secret", model="primary", fallback_models=["backup"],
+                api_key="test-secret", model="gemini-3.8-flash", fallback_models=["gemini-3.6-flash"],
                 messages=[{"role": "user", "content": "hello"}], stream=True,
                 on_chunk=streamed.append, retry_delay_s=0,
             )
@@ -280,21 +275,21 @@ def test_openrouter_tries_next_account_model_after_billing_ineligible_primary() 
     client = OpenRouterClient()
     client._unary_chat = MagicMock(side_effect=[
         ProviderError("model requires unavailable credits", provider="openrouter", status_code=402, recoverable=True),
-        OpenRouterResponse(text="Backup reply", model="account/model-backup"),
+        OpenRouterResponse(text="Backup reply", model="account/model-backup:free"),
     ])
 
     result = client.generate_chat(
         api_key="test-secret",
-        model="account/model-primary",
-        fallback_models=["account/model-backup"],
+        model="account/model-primary:free",
+        fallback_models=["account/model-backup:free"],
         messages=[{"role": "user", "content": "hello"}],
         retry_delay_s=0,
     )
 
-    assert result.model == "account/model-backup"
+    assert result.model == "account/model-backup:free"
     assert "account model" in result.fallback_note
     assert [call.kwargs["requested_model"] for call in client._unary_chat.call_args_list] == [
-        "account/model-primary", "account/model-backup"
+        "account/model-primary:free", "account/model-backup:free"
     ]
     client.close()
 
