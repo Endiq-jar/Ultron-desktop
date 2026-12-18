@@ -118,30 +118,37 @@ def test_ui_tilde_fence_and_xml_pc_status_end_to_end(tmp_path: Path) -> None:
         app._on_chat_chunk("<ultron-action>\n")
         assert "<ultron-action>" not in txt_w.get("1.0", "end-1c")
 
+        from ultron.actions import ActionResult
+
         full = '<ultron-action>\n{"action": "pc_status"}\n</ultron-action>'
         app._on_chat_chunk('{"action": "pc_status"}\n</ultron-action>')
-        app._on_chat_done((
-            app.active_conv_id,
-            BrainResponse(text=full, provider="gemini", provider_badge=BADGE_GEMINI, model="gemini-4-hydrogen"),
-        ))
-        final_bubble = txt_w.get("1.0", "end-1c")
-        assert "<ultron-action>" not in final_bubble
-        assert "Running safe action" in final_bubble
+        # Keep the integration test deterministic: it checks proposal routing and UI
+        # completion, not host-specific hardware metric collection latency.
+        with patch(
+            "ultron.action_proposals.get_pc_status_report",
+            return_value=ActionResult(ok=True, message="Mocked read-only PC status."),
+        ):
+            app._on_chat_done((
+                app.active_conv_id,
+                BrainResponse(text=full, provider="gemini", provider_badge=BADGE_GEMINI, model="gemini-4-hydrogen"),
+            ))
+            final_bubble = txt_w.get("1.0", "end-1c")
+            assert "<ultron-action>" not in final_bubble
+            assert "Running safe action" in final_bubble
 
-        # Wait briefly for worker thread to emit proposal_done and pump UI queue
-        deadline = time.time() + 4.0
-        saw_done = False
-        while time.time() < deadline:
-            app._dispatch_pending_events_for_test = None
-            while not app._ui_queue.empty():
-                ev, pl = app._ui_queue.get_nowait()
-                app._dispatch_ui_event(ev, pl)
-                if ev == "proposal_done":
-                    saw_done = True
-            root.update()
-            if saw_done:
-                break
-            time.sleep(0.05)
+            # Wait for the worker callback and pump the Tk event queue.
+            deadline = time.time() + 4.0
+            saw_done = False
+            while time.time() < deadline:
+                while not app._ui_queue.empty():
+                    ev, pl = app._ui_queue.get_nowait()
+                    app._dispatch_ui_event(ev, pl)
+                    if ev == "proposal_done":
+                        saw_done = True
+                root.update()
+                if saw_done:
+                    break
+                time.sleep(0.05)
         assert saw_done, "pc_status safe action did not auto-execute!"
         assert len(host_w.winfo_children()) >= 1
     finally:
