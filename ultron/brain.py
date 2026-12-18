@@ -1,14 +1,15 @@
 """Hybrid AI Brain orchestrating cloud-provider failover and local Ollama.
 
-Hybrid mode follows the configured provider priority and enumerates account-enabled
-models at each provider. Paid models may incur account charges. Cancellation and
-security refusals remain hard stops; only recoverable provider/model failures advance.
+Hybrid mode tries Gemini's free-tier models, OpenRouter's verified free models,
+then Groq and Arena.ai models available under their free-tier account access, followed
+by optional local Ollama. Account quotas/terms apply. Cancellation and security refusals
+remain hard stops; only recoverable provider/model failures advance.
 
 Mode behavior:
-- ``gemini``: Uses available Gemini account models.
-- ``openrouter``: Uses available OpenRouter account models.
+- ``gemini``: Uses free-tier Gemini chat models.
+- ``openrouter``: Uses verified free OpenRouter models only.
 - ``ollama``: Uses Ollama Local only.
-- ``hybrid``: Tries Gemini → Groq → OpenRouter → Arena.ai → optional Ollama.
+- ``hybrid``: Tries Gemini free models → OpenRouter free models → Groq free-tier models → Arena.ai free-tier models → optional Ollama.
 
 Strict non-fallback rules:
 - NEVER falls back after ``UserCancelledError`` (user clicked Stop/Cancel).
@@ -49,6 +50,7 @@ from .task_router import (
     TASK_TEXT,
     detect_task_category,
     select_free_gemini_model,
+    select_free_openrouter_models,
 )
 from .web_research import WebResearch, classify_research_request
 
@@ -396,11 +398,13 @@ class UltronBrain:
         if not api_key:
             raise ProviderNotConfiguredError("Arena.ai API key is not configured. Add it in Settings.", provider="arena")
         if on_provider_notice is not None:
-            on_provider_notice("Contacting Arena.ai…")
+            on_provider_notice("Checking Arena.ai free-tier account models…")
         models = self.arena.get_cached_models()
         if not models:
             models = self.arena.list_models(api_key, timeout=min(20, cfg.request_timeout))
         preferred = models[0]
+        if on_provider_notice is not None:
+            on_provider_notice(f"Contacting Arena.ai · {preferred} (free-tier account model; provider limits apply)")
         result = self.arena.generate_chat(api_key=api_key, model=preferred, fallback_models=models, messages=messages,
             system_instruction=cfg.system_instruction, temperature=cfg.temperature, timeout=cfg.request_timeout,
             stream=cfg.stream_responses and on_chunk is not None, on_chunk=on_chunk, on_notice=on_provider_notice,
@@ -434,19 +438,23 @@ class UltronBrain:
                 provider="gemini",
             )
         if on_provider_notice is not None:
-            on_provider_notice("Contacting Gemini…")
+            on_provider_notice("Checking Gemini free-tier models…")
 
-        cached = []
-        if hasattr(self.gemini, "get_cached_models"):
+        cached: list[str] = []
+        if hasattr(self.gemini, "get_cached_free_models"):
             try:
-                cached = self.gemini.get_cached_models()
+                found = self.gemini.get_cached_free_models()
+                if isinstance(found, (list, tuple)):
+                    cached = [str(model) for model in found if str(model).strip()]
             except Exception:
                 cached = []
         if not cached and hasattr(self.gemini, "list_models"):
             try:
-                cached = self.gemini.list_models(api_key, timeout=min(20, cfg.request_timeout), free_only=False)
+                found = self.gemini.list_models(api_key, timeout=min(20, cfg.request_timeout), free_only=True)
+                if isinstance(found, (list, tuple)):
+                    cached = [str(model) for model in found if str(model).strip()]
             except ProviderError as exc:
-                logger.info("Gemini model discovery unavailable; using fallback priorities (%s).", exc)
+                logger.info("Gemini free model discovery unavailable; using verified free fallbacks (%s).", exc)
         sel = select_free_gemini_model(
             task_category,
             preferred=cfg.gemini_model,
@@ -454,16 +462,15 @@ class UltronBrain:
             auto_route=cfg.auto_route_models,
             messages=messages,
         )
-        # Honor an explicitly configured account model—even if it is paid—then let
-        # GeminiClient walk every other discovered account model before provider failover.
-        if cfg.gemini_model in cached:
-            chosen_model = cfg.gemini_model
-        elif cfg.auto_route_models:
-            chosen_model = sel.model if sel.model in cached else (cached[0] if cached else sel.model)
-        else:
-            chosen_model = cached[0] if cached else cfg.gemini_model
-        if sel.note and on_provider_notice is not None:
-            on_provider_notice(sel.note)
+        # Only verified free-tier Gemini models enter the candidate list; the
+        # client also uses a fixed list of known free fallbacks if discovery fails.
+        chosen_model = sel.model
+        if cached and chosen_model not in cached:
+            chosen_model = cached[0]
+        if on_provider_notice is not None:
+            on_provider_notice(f"Contacting Gemini · {chosen_model} (free-tier model)")
+            if sel.note:
+                on_provider_notice(sel.note)
 
         res = self.gemini.generate_chat(
             api_key=api_key,
@@ -512,13 +519,15 @@ class UltronBrain:
                 "Groq API key is not configured. Add it in Settings → Groq.", provider="groq"
             )
         if on_provider_notice is not None:
-            on_provider_notice("Contacting Groq…")
+            on_provider_notice("Checking Groq free-tier account models…")
         models = self.groq.get_cached_models()
         if not models:
             models = self.groq.list_models(api_key, timeout=min(20, cfg.request_timeout))
         preferred = DEFAULT_GROQ_MODEL if DEFAULT_GROQ_MODEL in models else models[0]
         if on_provider_notice is not None:
-            on_provider_notice(f"Groq fallback: checking {len(models)} active chat models...")
+            on_provider_notice(
+                f"Contacting Groq · {preferred} (free-tier quota; {len(models)} active models available)"
+            )
         response = self.groq.generate_chat(
             api_key=api_key,
             model=preferred,
@@ -569,25 +578,34 @@ class UltronBrain:
                 provider="openrouter",
             )
         if on_provider_notice is not None:
-            on_provider_notice("Contacting OpenRouter…")
+            on_provider_notice("Checking OpenRouter free models…")
 
-        catalog = []
+        catalog: list[dict[str, Any]] = []
         if hasattr(self.openrouter, "get_cached_catalog"):
             try:
-                catalog = self.openrouter.get_cached_catalog()
+                found = self.openrouter.get_cached_catalog()
+                if isinstance(found, list):
+                    catalog = found
             except Exception:
                 catalog = []
         if not catalog and hasattr(self.openrouter, "list_models"):
             try:
-                catalog = self.openrouter.list_models(api_key, timeout=min(20, cfg.request_timeout))
+                found = self.openrouter.list_models(api_key, timeout=min(20, cfg.request_timeout))
+                if isinstance(found, list):
+                    catalog = found
             except ProviderError as exc:
-                logger.info("OpenRouter model discovery unavailable; using free router fallback (%s).", exc)
-        available_or = [str(item.get("id", "")).strip() for item in catalog if isinstance(item, dict) and item.get("id")]
-        primary_or = cfg.openrouter_model if cfg.openrouter_model in available_or else (available_or[0] if available_or else cfg.openrouter_model or "openrouter/free")
-        fallbacks_or = [item for item in available_or if item != primary_or]
-        note_or = "OpenRouter model usage may incur charges based on your account and selected model."
-        if note_or and on_provider_notice is not None:
-            on_provider_notice(note_or)
+                logger.info("OpenRouter model discovery unavailable; using the verified free router (%s).", exc)
+
+        primary_or, fallbacks_or, selection_note = select_free_openrouter_models(
+            task_category,
+            preferred=cfg.openrouter_model,
+            catalog=catalog,
+            auto_route=cfg.auto_route_models,
+            messages=messages,
+        )
+        note_or = selection_note or "OpenRouter free-tier models only; paid model IDs are excluded."
+        if on_provider_notice is not None:
+            on_provider_notice(f"Contacting OpenRouter · {primary_or} (free models only)")
 
         res = self.openrouter.generate_chat(
             api_key=api_key,
@@ -671,7 +689,7 @@ class UltronBrain:
         cancel_event: threading.Event | None,
         attachments: list[object] | None = None,
     ) -> BrainResponse:
-        """Try Gemini → Groq → OpenRouter → Arena.ai account models → optional local Ollama."""
+        """Try Gemini free models → OpenRouter free models → Groq → Arena.ai → optional Ollama."""
         errors: list[tuple[str, str]] = []
         streamed_any = False
 
@@ -714,46 +732,7 @@ class UltronBrain:
         if cancel_event and cancel_event.is_set():
             raise UserCancelledError()
 
-        # 2. Groq (enumerate active chat models on the account and try them in order)
-        has_groq_key = bool(self.config_manager.get_groq_api_key())
-        if cfg.groq_enabled and has_groq_key:
-            prior_reason = "; ".join(f"{provider}: {message}" for provider, message in errors)
-            if on_provider_notice is not None:
-                on_provider_notice(f"{errors[-1][0]} unavailable; switching to Groq account models...")
-            try:
-                return self._call_groq(
-                    cfg,
-                    messages,
-                    task_category=task_category,
-                    on_chunk=_tracked_chunk if on_chunk is not None else None,
-                    on_provider_notice=on_provider_notice,
-                    cancel_event=cancel_event,
-                    fallback_reason=prior_reason,
-                    attachments=attachments,
-                )
-            except (UserCancelledError, SecurityRefusalError):
-                raise
-            except ProviderError as exc:
-                if not exc.recoverable:
-                    raise
-                msg = redact_secrets(str(exc))
-                errors.append(("Groq", msg))
-                logger.warning("Hybrid mode: Groq failed (%s).", msg)
-                if streamed_any:
-                    raise ProviderError(
-                        f"Groq stream interrupted after partial output ({msg}).",
-                        provider="groq",
-                        recoverable=True,
-                    ) from exc
-        elif not cfg.groq_enabled:
-            errors.append(("Groq", "Groq is disabled in Settings."))
-        else:
-            errors.append(("Groq", "Groq API key is not configured."))
-
-        if cancel_event and cancel_event.is_set():
-            raise UserCancelledError()
-
-        # 3. OpenRouter (all account-accessible models; may incur charges)
+        # 2. OpenRouter (free models only; never select paid IDs)
         has_or_key = bool(self.config_manager.get_openrouter_api_key())
         if cfg.openrouter_enabled and has_or_key:
             prior_reason = "; ".join(f"{p}: {m}" for p, m in errors)
@@ -788,6 +767,45 @@ class UltronBrain:
             errors.append(("OpenRouter", "OpenRouter is disabled in Settings."))
         else:
             errors.append(("OpenRouter", "OpenRouter API key is not configured."))
+
+        if cancel_event and cancel_event.is_set():
+            raise UserCancelledError()
+
+        # 3. Groq (enumerate active free-tier chat models and try them in order)
+        has_groq_key = bool(self.config_manager.get_groq_api_key())
+        if cfg.groq_enabled and has_groq_key:
+            prior_reason = "; ".join(f"{provider}: {message}" for provider, message in errors)
+            if on_provider_notice is not None:
+                on_provider_notice(f"{errors[-1][0]} unavailable; switching to Groq account models...")
+            try:
+                return self._call_groq(
+                    cfg,
+                    messages,
+                    task_category=task_category,
+                    on_chunk=_tracked_chunk if on_chunk is not None else None,
+                    on_provider_notice=on_provider_notice,
+                    cancel_event=cancel_event,
+                    fallback_reason=prior_reason,
+                    attachments=attachments,
+                )
+            except (UserCancelledError, SecurityRefusalError):
+                raise
+            except ProviderError as exc:
+                if not exc.recoverable:
+                    raise
+                msg = redact_secrets(str(exc))
+                errors.append(("Groq", msg))
+                logger.warning("Hybrid mode: Groq failed (%s).", msg)
+                if streamed_any:
+                    raise ProviderError(
+                        f"Groq stream interrupted after partial output ({msg}).",
+                        provider="groq",
+                        recoverable=True,
+                    ) from exc
+        elif not cfg.groq_enabled:
+            errors.append(("Groq", "Groq is disabled in Settings."))
+        else:
+            errors.append(("Groq", "Groq API key is not configured."))
 
         if cancel_event and cancel_event.is_set():
             raise UserCancelledError()

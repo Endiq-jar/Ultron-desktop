@@ -55,7 +55,7 @@ RECOMMENDED_GEMINI_MODELS = (
     "gemma-4-26b-a4b-it",
 )
 
-# Free OpenRouter recommendations (account model routing may also select paid models).
+# Verified free OpenRouter recommendations used by the ordinary chat router.
 OPENROUTER_API_BASE = "https://openrouter.ai/api/v1"
 DEFAULT_OPENROUTER_MODEL = "openrouter/free"
 RECOMMENDED_OPENROUTER_MODELS = (
@@ -216,6 +216,7 @@ DEFAULT_SYSTEM_INSTRUCTION = (
     '  {"action": "save_file", "filename": "report.csv", "content": "col1,col2\\n...", "folder": "downloads", "reason": "Downloadable CSV report"}\n'
     "- You can also put a filename hint on line 1 of fenced code blocks (e.g. `# script.py`) for 1-click download.\n\n"
     "PC ACTIONS, MULTI-ACTION & FULL CONSENT MODE:\n"
+    "- Treat each request matching a supported action below as a request to perform it; do not give a generic refusal for an available built-in capability. For multi-step requests, propose supported steps in order. Ask a concise clarifying question when a required target, choice, or detail is missing or ambiguous; if a task is outside the supported catalog, say which part is unavailable and offer a supported alternative. Never guess consequential details or claim success before ULTRON reports it.\n"
     "- Emit a fenced triple-backtick ```ultron-action block (NEVER XML `<ultron-action>` tags) "
     "containing valid JSON object or ARRAY `[{...}, {...}]` to execute tasks on Windows. "
     "Always include a short friendly sentence alongside the action block. Multiple steps can run in one turn!\n"
@@ -258,6 +259,8 @@ DEFAULT_SYSTEM_INSTRUCTION = (
 # and the strengthened safety floor take effect; custom user prompts remain untouched.
 _previous_v261_lines: list[str] = []
 for _line in DEFAULT_SYSTEM_INSTRUCTION.splitlines():
+    if _line.startswith("- Treat each request matching a supported action below"):
+        continue
     if _line.startswith('  {"action": "disable_startup_apps",'):
         continue
     if _line.startswith("- For explicit requests to disable all startup apps, emit `disable_startup_apps`"):
@@ -276,7 +279,12 @@ for _line in DEFAULT_SYSTEM_INSTRUCTION.splitlines():
         )
     _previous_v261_lines.append(_line)
 _PREVIOUS_DEFAULT_SYSTEM_INSTRUCTION_V261 = "\n".join(_previous_v261_lines)
+PREVIOUS_DEFAULT_SYSTEM_INSTRUCTION_V28 = DEFAULT_SYSTEM_INSTRUCTION.replace(
+    "- Treat each request matching a supported action below as a request to perform it; do not give a generic refusal for an available built-in capability. For multi-step requests, propose supported steps in order. Ask a concise clarifying question when a required target, choice, or detail is missing or ambiguous; if a task is outside the supported catalog, say which part is unavailable and offer a supported alternative. Never guess consequential details or claim success before ULTRON reports it.\n",
+    "",
+)
 PREVIOUS_DEFAULT_SYSTEM_INSTRUCTIONS = (
     *PREVIOUS_DEFAULT_SYSTEM_INSTRUCTIONS,
     _PREVIOUS_DEFAULT_SYSTEM_INSTRUCTION_V261,
+    PREVIOUS_DEFAULT_SYSTEM_INSTRUCTION_V28,
 )

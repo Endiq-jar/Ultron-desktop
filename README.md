@@ -9,7 +9,7 @@ ULTRONLLM is a Windows desktop AI assistant built with Python and Tkinter. It co
 ## Highlights
 
 - **Compact desktop UI:** Home, Chat, PC Status, Applications, File Search, Command Center, AI Providers, Settings, Memory Center, and About. Chat history is collapsible; less-used screens are constructed when opened.
-- **Hybrid provider fallback:** Gemini → Groq → OpenRouter → Arena.ai, trying account-available models before moving to the next provider. Local Ollama can be used after cloud providers fail.
+- **Hybrid provider fallback:** Gemini free-tier models → OpenRouter verified free models → Groq free-tier account models → Arena.ai free-tier account models. Each provider’s available models are tried before moving on; optional local Ollama is last. The chat status shows the provider and current model while connecting.
 - **Intent-triggered web research:** On explicit requests for current information, news, images/videos, fact checks, sources, documentation, or URL summaries, ULTRON queries public search engines and adds bounded source excerpts to the provider prompt. Deep-research and fact-check requests also attempt to read a small number of result pages. An optional, approval-gated isolated browser can render public DOM text and follow a visible link. Page content is treated as untrusted; source links are included for attribution.
 - **Bounded reasoning and memory:** Complex requests receive planning and self-review guidance without exposing private chain-of-thought. When asked about remembered context, ULTRON searches only user-approved local notes.
 - **Local inference:** Select an installed Ollama model for local chat.
@@ -24,15 +24,13 @@ Hybrid mode follows this order:
 
 | Order | Provider | Model behavior |
 | --- | --- | --- |
-| 1 | Arena.ai | Discovers models available to the configured key and tries them before moving on. |
-| 2 | Gemini | Discovers account models that support chat generation and falls back across them. |
-| 3 | Groq | Uses active chat models available to the account. |
-| 4 | OpenRouter | Tries catalog models; actual availability and billing depend on your account. |
+| 1 | Gemini | Uses task-routed, verified free-tier chat models; cycles through free models before provider failover. |
+| 2 | OpenRouter | Uses only catalog entries verified as free (`:free`/zero pricing) or the `openrouter/free` router; paid IDs are excluded from chat routing. |
+| 3 | Groq | Tries active chat models available under the provider account's free-tier quota. |
+| 4 | Arena.ai | Tries models available under the provider account's free-tier access. |
 | 5 | Ollama (optional) | Used locally when configured and cloud providers are unavailable. |
 
-Providers without a configured key or enabled setting are skipped. Provider/model errors can trigger failover. User cancellation and safety refusals do not. Cloud providers may process prompts and attachments, and **some models may incur charges**. Review each provider's pricing and account limits before use. ULTRON does not provide a cost cap for provider billing. Choose Ollama when you want inference to remain local, subject to the selected model and local setup.
-
-Add keys in **Settings**. Supported environment-variable fallbacks are `ARENA_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, and `OPENROUTER_API_KEY`. Never put keys in source code, `config.json`, issue reports, or commits.
+Providers without a configured key or enabled setting are skipped. Provider/model errors can trigger failover. User cancellation and safety refusals do not. Cloud providers process prompts and attachments; Groq/Arena free-tier limits and billing terms depend on the account. ULTRON does not opt into paid tiers, but cannot guarantee a provider's billing behavior outside its model/pricing metadata. Review account limits before use. Choose Ollama when you want inference to remain local, subject to the selected model and local setup. Explicitly selected paid coding backends remain a separate user-configured feature.
 
 ## Install and run on Windows
 

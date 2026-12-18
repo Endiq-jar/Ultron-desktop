@@ -825,9 +825,9 @@ class UltronApp:
             f" | OpenRouter: {'Ready' if or_ready else 'No Key'}"
         )
         mode_desc = {
-            AI_MODE_HYBRID: f"Gemini → Groq → OpenRouter → Arena.ai models → optional Ollama Local.{provider_hint}",
-            AI_MODE_GEMINI: "Gemini account models routed by task; model pricing depends on your account.",
-            AI_MODE_OPENROUTER: "OpenRouter account models routed by task; paid models may incur charges.",
+            AI_MODE_HYBRID: f"Gemini free models → OpenRouter free models → Groq → Arena.ai → optional Ollama Local.{provider_hint}",
+            AI_MODE_GEMINI: "Gemini free-tier chat models routed by task; paid-only model IDs are excluded.",
+            AI_MODE_OPENROUTER: "OpenRouter free models routed by task; paid model IDs are excluded.",
             AI_MODE_OLLAMA: "Processes everything privately on your local Ollama instance.",
         }
         self._home_mode_sub.configure(text=mode_desc.get(cfg.ai_mode, ""))
@@ -2222,11 +2222,10 @@ class UltronApp:
             msg.content,
             allow_consented_commands=bool(self.config_manager.config.allow_consented_commands),
         )
-        # Deterministic fallback for the supported compound browser task. Some
-        # providers answer with a generic refusal instead of emitting an action
-        # block; route the user's actual request through the same typed,
-        # allowlisted CommandPlan used by Command Center rather than trusting the
-        # model response or executing free-form text.
+        # Deterministic fallback for supported desktop tasks. Some providers
+        # answer with a generic refusal instead of emitting an action block; route
+        # the user's actual request through Command Center's typed allowlist rather
+        # than trusting model-generated commands or executing free-form text.
         if not proposals:
             conversation = self.history.get_conversation(conv_id)
             user_request = next(
@@ -2234,14 +2233,19 @@ class UltronApp:
                 "",
             ) if conversation is not None else ""
             plan = parse_command(user_request) if user_request else None
-            if plan is not None and plan.intent == "search_in_app" and plan.executor is not None:
+            if (
+                plan is not None
+                and plan.intent not in {"unrecognized", "blocked", "terminal_denied"}
+                and plan.executor is not None
+                and plan.permission != PermissionLevel.DENIED
+            ):
                 proposals = [
                     ActionProposal(
-                        action="search_in_app",
+                        action=plan.intent,
                         title=plan.summary,
                         permission=plan.permission,
-                        reason="Recognized locally as an allowlisted browser search; no shell command or arbitrary URL will be run.",
-                        preview=plan.exact_command,
+                        reason="Routed locally through ULTRON's typed command allowlist. The normal safety checks and approval level apply.",
+                        preview=plan.exact_command or plan.raw_input,
                         raw_params={"request": user_request},
                         executor=plan.executor,
                     )
@@ -3110,7 +3114,7 @@ class UltronApp:
         grh = tk.Frame(gr_card, bg=c["bg_card"])
         grh.pack(fill=tk.X)
         tk.Label(
-            grh, text="Groq — Account Chat Models", bg=c["bg_card"],
+            grh, text="Groq — Free-Tier Chat Models", bg=c["bg_card"],
             fg=c["text_primary"], font=FONTS["heading"],
         ).pack(side=tk.LEFT)
         self._prov_groq_badge = make_badge(grh, "UNKNOWN", "muted")
@@ -3136,7 +3140,7 @@ class UltronApp:
         or_card.pack(fill=tk.X, pady=(0, 14))
         orh = tk.Frame(or_card, bg=c["bg_card"])
         orh.pack(fill=tk.X)
-        tk.Label(orh, text="OpenRouter — Account Models",  bg=c["bg_card"], fg=c["text_primary"], font=FONTS["heading"]).pack(side=tk.LEFT)
+        tk.Label(orh, text="OpenRouter — Free Models",  bg=c["bg_card"], fg=c["text_primary"], font=FONTS["heading"]).pack(side=tk.LEFT)
         self._prov_or_badge = make_badge(orh, "UNKNOWN", "muted")
         self._prov_or_badge.pack(side=tk.RIGHT)
         self._prov_or_info = tk.Label(or_card, text="", bg=c["bg_card"], fg=c["text_secondary"], font=FONTS["body"], justify="left", wraplength=760)
@@ -3144,7 +3148,7 @@ class UltronApp:
         orb = tk.Frame(or_card, bg=c["bg_card"])
         orb.pack(anchor="w")
         make_button(orb, "Test OpenRouter Connection", self._test_openrouter_clicked, variant="primary", padx=14, pady=6).pack(side=tk.LEFT, padx=(0, 8))
-        make_button(orb, "Fetch Account Models", self._fetch_openrouter_models_clicked, variant="secondary", padx=14, pady=6).pack(side=tk.LEFT, padx=(0, 8))
+        make_button(orb, "Fetch Free Models", self._fetch_openrouter_models_clicked, variant="secondary", padx=14, pady=6).pack(side=tk.LEFT, padx=(0, 8))
         make_button(orb, "Configure in Settings", lambda: self.show_page("settings"), variant="secondary", padx=14, pady=6).pack(side=tk.LEFT)
 
         # Ollama card
@@ -3169,9 +3173,9 @@ class UltronApp:
         tk.Label(cmp_card, text="GEMINI  VS  GROQ  VS  OPENROUTER FREE  VS  OLLAMA LOCAL  VS  HYBRID", bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"]).pack(anchor="w", pady=(0, 10))
         rows = [
             ("Internet Required", "Gemini: Yes  |  Ollama: No (100% offline)  |  Hybrid: Falls back offline automatically"),
-            ("Data Privacy", "Cloud fallback sends prompts to Gemini, Groq, OpenRouter, then Arena.ai; paid models may incur charges. Ollama keeps inference local when reached."),
+            ("Data Privacy", "Cloud fallback order: Gemini free models → OpenRouter free models → Groq free-tier account models → Arena.ai free-tier account models; provider quotas and account terms apply. Ollama keeps inference local when reached."),
             ("Hardware Load", "Gemini: Minimal local RAM/CPU  |  Ollama: Uses PC RAM / GPU  |  Hybrid: Fast cloud with local safety net"),
-            ("Cost", "Gemini: Free tier & paid tiers  |  Ollama: Free & local  |  Hybrid: Best of both"),
+            ("Cost", "Gemini/OpenRouter: free models only  |  Groq/Arena: free-tier account quotas  |  Ollama: local"),
         ]
         for label, text in rows:
             r = tk.Frame(cmp_card, bg=c["bg_elevated"], padx=12, pady=8)
@@ -3193,7 +3197,7 @@ class UltronApp:
 
         self._prov_gem_info.configure(
             text=(
-                f"Active Model: {cfg.gemini_model}\n"
+                f"Preferred Model: {cfg.gemini_model} (chat routing uses free-tier models only)\n"
                 f"Authentication Header: x-goog-api-key (generateContent endpoint)\n"
                 f"Credential Source: {key_src}"
             )
@@ -3207,7 +3211,7 @@ class UltronApp:
         elif groq_key:
             self._prov_groq_badge.configure(text="  CONFIGURED  ", bg=c["ok_bg"], fg=c["ok"])
             self._prov_groq_info.configure(
-                text=f"Hybrid fallback checks active chat models returned by Groq. Credential Source: {groq_source}. "
+                text=f"Hybrid fallback checks active chat models available under the free-tier account quota. Credential Source: {groq_source}. "
                      "Availability and rate limits depend on the Groq account."
             )
         else:
@@ -3401,7 +3405,7 @@ class UltronApp:
         self._entry_arena_key.bind("<Return>", lambda _e: self._save_arena_key_clicked())
         make_button(arena_key_row, "Save Key", self._save_arena_key_clicked, variant="primary", padx=12, pady=5).pack(side=tk.LEFT, padx=(0, 6))
         make_button(arena_key_row, "Clear Key", self._clear_arena_key_clicked, variant="danger", padx=10, pady=5).pack(side=tk.LEFT)
-        tk.Label(arena_card, text="Hybrid order: Gemini account models → Groq account models → OpenRouter account models → Arena.ai account models → optional local Ollama. Paid models may incur provider charges; check each account's pricing.", bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"], wraplength=760, justify="left").pack(anchor="w")
+        tk.Label(arena_card, text="Hybrid order: Gemini free models → OpenRouter free models → Groq free-tier account models → Arena.ai free-tier account models → optional local Ollama. Provider quotas and account terms apply.", bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"], wraplength=760, justify="left").pack(anchor="w")
 
         # Gemini Settings Card
         gem_card = make_card(body)
@@ -3484,7 +3488,7 @@ class UltronApp:
         ).pack(side=tk.LEFT)
         tk.Label(
             groq_card,
-            text="Hybrid order: Gemini account models → Groq account models → OpenRouter account models → Arena.ai account models → optional Ollama. Paid models may incur charges; check provider pricing and account limits.",
+            text="Hybrid order: Gemini free models → OpenRouter free models → Groq free-tier account models → Arena.ai free-tier account models → optional Ollama. Provider quotas and account terms apply.",
             bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"],
             wraplength=760, justify="left",
         ).pack(anchor="w", pady=(0, 8))
@@ -3497,7 +3501,7 @@ class UltronApp:
         # OpenRouter Free Settings Card
         or_card = make_card(body)
         or_card.pack(fill=tk.X, pady=(0, 14))
-        tk.Label(or_card, text="OPENROUTER — ACCOUNT MODELS", bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"]).pack(anchor="w", pady=(0, 8))
+        tk.Label(or_card, text="OPENROUTER — FREE MODELS ONLY", bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"]).pack(anchor="w", pady=(0, 8))
 
         self._lbl_or_key_status = tk.Label(or_card, text="", bg=c["bg_card"], fg=c["text_secondary"], font=FONTS["small"])
         self._lbl_or_key_status.pack(anchor="w", pady=(0, 8))
@@ -3515,7 +3519,7 @@ class UltronApp:
 
         tk.Label(
             or_card,
-            text="Automatic routing can try every OpenRouter model available to your account. Some models are paid and may incur charges. Leave blank when saving other settings to keep your stored key unchanged.",
+            text="Chat routing uses only OpenRouter models verified free by the catalog (or the openrouter/free router); paid model IDs are excluded. Leave blank when saving other settings to keep your stored key unchanged.",
             bg=c["bg_card"],
             fg=c["text_muted"],
             font=FONTS["badge"],
@@ -3534,7 +3538,7 @@ class UltronApp:
             width=36,
         )
         self._cb_openrouter_model.pack(side=tk.LEFT, padx=(0, 8))
-        make_button(orm_row, "Fetch Account Models", self._fetch_openrouter_models_clicked, variant="secondary", padx=12, pady=5).pack(side=tk.LEFT, padx=(0, 6))
+        make_button(orm_row, "Fetch Free Models", self._fetch_openrouter_models_clicked, variant="secondary", padx=12, pady=5).pack(side=tk.LEFT, padx=(0, 6))
         make_button(orm_row, "Test OpenRouter", self._test_openrouter_clicked, variant="primary", padx=12, pady=5).pack(side=tk.LEFT)
 
         self._lbl_or_test = tk.Label(or_card, text="", bg=c["bg_card"], fg=c["text_secondary"], font=FONTS["small"], wraplength=740, justify="left")
@@ -3994,7 +3998,7 @@ class UltronApp:
         api_key = typed or self.config_manager.get_openrouter_api_key()
         model = self._var_openrouter_model.get().strip() or "openrouter/free"
         timeout = min(30, max(10, self.config_manager.config.request_timeout))
-        self._lbl_or_test.configure(text="Testing OpenRouter connection... Charges may depend on selected model.", fg=COLORS["warn"])
+        self._lbl_or_test.configure(text="Testing OpenRouter with a verified free model...", fg=COLORS["warn"])
 
         def _worker() -> None:
             res = self.brain.openrouter.test_connection(api_key, model=model, timeout=timeout)
@@ -4028,12 +4032,12 @@ class UltronApp:
     def _fetch_openrouter_models_clicked(self) -> None:
         typed = sanitize_api_key(self._var_openrouter_key.get())
         api_key = typed or self.config_manager.get_openrouter_api_key()
-        self._lbl_or_test.configure(text="Fetching OpenRouter account models... Paid models may incur charges.", fg=COLORS["warn"])
+        self._lbl_or_test.configure(text="Fetching OpenRouter free-tier models... Paid model IDs are excluded from chat routing.", fg=COLORS["warn"])
 
         def _worker() -> None:
             try:
-                models = self.brain.openrouter.list_models(api_key)
-                self._emit("openrouter_models", (True, [str(m.get("id", "")) for m in models if m.get("id")], ""))
+                models = self.brain.openrouter.list_free_models(api_key)
+                self._emit("openrouter_models", (True, [model.id for model in models if model.id], ""))
             except ProviderError as exc:
                 self._emit("openrouter_models", (False, [], redact_secrets(str(exc))))
 
@@ -4043,7 +4047,7 @@ class UltronApp:
         ok, models, err = payload
         if ok and models:
             self._cb_openrouter_model.configure(values=models)
-            self._lbl_or_test.configure(text=f"Loaded {len(models)} OpenRouter account model(s). Paid model use may incur charges.", fg=COLORS["ok"])
+            self._lbl_or_test.configure(text=f"Loaded {len(models)} OpenRouter free model(s); paid model IDs are excluded from chat routing.", fg=COLORS["ok"])
         else:
             self._lbl_or_test.configure(text=err or "No OpenRouter models returned.", fg=COLORS["err"])
 
@@ -4117,7 +4121,7 @@ class UltronApp:
         api_key = typed or self.config_manager.get_gemini_api_key()
         model = self._var_gemini_model.get().strip() or self.config_manager.config.gemini_model
         timeout = min(30, max(10, self.config_manager.config.request_timeout))
-        self._lbl_gemini_test.configure(text="Testing Gemini connection...", fg=COLORS["warn"])
+        self._lbl_gemini_test.configure(text="Testing Gemini free-tier connection...", fg=COLORS["warn"])
 
         def _worker() -> None:
             res = self.brain.gemini.test_connection(api_key, model=model, timeout=timeout)
@@ -4160,11 +4164,11 @@ class UltronApp:
     def _fetch_gemini_models_clicked(self) -> None:
         typed = self._var_gemini_key.get().strip()
         api_key = typed or self.config_manager.get_gemini_api_key()
-        self._lbl_gemini_test.configure(text="Fetching Gemini models...", fg=COLORS["warn"])
+        self._lbl_gemini_test.configure(text="Fetching Gemini free-tier models...", fg=COLORS["warn"])
 
         def _worker() -> None:
             try:
-                models = self.brain.gemini.list_models(api_key, free_only=False)
+                models = self.brain.gemini.list_models(api_key, free_only=True)
                 self._emit("gemini_models", (True, models, ""))
             except ProviderError as exc:
                 self._emit("gemini_models", (False, [], redact_secrets(str(exc))))
@@ -4175,7 +4179,7 @@ class UltronApp:
         ok, models, err = payload
         if ok and models:
             self._cb_gemini_model.configure(values=models)
-            self._lbl_gemini_test.configure(text=f"Loaded {len(models)} Gemini account model(s). Some may incur charges.", fg=COLORS["ok"])
+            self._lbl_gemini_test.configure(text=f"Loaded {len(models)} Gemini free-tier model(s).", fg=COLORS["ok"])
         else:
             self._lbl_gemini_test.configure(text=err or "No compatible models returned.", fg=COLORS["err"])
 
@@ -4401,7 +4405,7 @@ class UltronApp:
         tk.Label(sec_card, text="SECURITY & PRIVACY ARCHITECTURE", bg=c["bg_card"], fg=c["text_muted"], font=FONTS["badge"]).pack(anchor="w", pady=(0, 8))
         points = [
             "• API keys (Gemini + OpenRouter, also reused for optional Claude Code coding) are stored separately via OS Credential Manager (keyring / Win32 CredMan) — never in config.json or logs.",
-            "• Smart task router selects ONLY verified FREE models across text, reasoning, coding, image, video, audio, and other (paid models excluded).",
+            "• Hybrid cloud fallback uses Gemini verified free-tier models → OpenRouter verified $0 models → Groq free-tier account models → Arena.ai free-tier account models; optional Ollama is last. Provider limits and account terms still apply.",
             "• Gemini authentication uses the x-goog-api-key HTTP header exclusively (never URL query strings).",
             "• Python logging and chat history automatically scrub secrets and token patterns.",
             "• The AI model is never trusted as a security authority: AI output is never executed automatically as shell commands.",

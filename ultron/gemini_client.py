@@ -377,6 +377,11 @@ class GeminiClient:
         primary_model = (model or DEFAULT_GEMINI_MODEL).strip().removeprefix("models/")
         if not primary_model:
             raise ProviderNotConfiguredError("Gemini model is not selected.", provider="gemini")
+        if not is_free_gemini_model(primary_model):
+            raise ProviderNotConfiguredError(
+                f"Gemini model '{primary_model}' is not verified for the free tier; paid or unknown models are blocked.",
+                provider="gemini",
+            )
 
         if cancel_event and cancel_event.is_set():
             raise UserCancelledError(provider="gemini")
@@ -389,6 +394,7 @@ class GeminiClient:
                 alt = str(alt or "").strip().removeprefix("models/")
                 if (
                     alt
+                    and is_free_gemini_model(alt)
                     and alt.lower() != primary_model.lower()
                     and alt not in backup_models
                 ):
@@ -651,6 +657,12 @@ class GeminiClient:
             return ConnectionTestResult(ok=False, message="No Gemini API key provided.")
 
         model_id = (model or DEFAULT_GEMINI_MODEL).strip().removeprefix("models/")
+        if not is_free_gemini_model(model_id):
+            return ConnectionTestResult(
+                ok=False,
+                message="Skipped an unverified/paid Gemini model to keep the connection test within the free tier. Fetch the Gemini free-tier model list and select one.",
+                model=model_id,
+            )
         start = time.monotonic()
         try:
             # Run a real minimal generateContent request to confirm key + model eligibility

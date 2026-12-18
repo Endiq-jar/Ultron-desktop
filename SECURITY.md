@@ -16,7 +16,7 @@ This is not an operating-system sandbox. Do not register untrusted code as a tru
 
 ## Cloud provider routing and data
 
-Hybrid mode tries Gemini, then Groq, OpenRouter, and Arena.ai, and walks each configured provider's discovered account models before proceeding; optional Ollama is last. A prompt may be sent to multiple cloud providers when earlier providers/models fail, so enable only providers you trust and review their pricing, retention, and account limits. Paid model calls may incur charges. Selecting hybrid mode does not make these cloud requests local or private.
+Hybrid mode tries Gemini's verified free-tier models, then OpenRouter models verified as free (or its `openrouter/free` router), followed by active Groq and Arena.ai models available under those accounts' free-tier access; optional Ollama is last. Gemini/OpenRouter paid model IDs are excluded from ordinary chat routing. Groq/Arena.ai account quotas and billing terms can vary, so review provider limits. A prompt may be sent to multiple cloud providers when earlier providers/models fail; enable only providers you trust. Selecting hybrid mode does not make cloud requests local or private.
 
 ## Memory, screen access, and local data
 

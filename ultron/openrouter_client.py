@@ -1,8 +1,7 @@
-"""OpenRouter OpenAI-compatible API client for account-accessible models.
+"""OpenRouter OpenAI-compatible API client for verified free chat models.
 
-Keys are sent only as bearer headers and redacted from logs/errors. The legacy
-free-model listing remains available, while chat routing may use any account model;
-paid models may incur charges. Streaming uses strict UTF-8 decoding.
+Keys are sent only as bearer headers and redacted from logs/errors. Ordinary chat
+accepts only ``openrouter/free`` and ``:free`` model IDs; streaming uses strict UTF-8 decoding.
 """
 
 from __future__ import annotations
@@ -306,7 +305,7 @@ class OpenRouterClient:
         candidates: list[str] = []
         for raw_id in [model, *(fallback_models or [])]:
             mid = (raw_id or "").strip()
-            if mid and mid not in candidates:
+            if mid and (mid == "openrouter/free" or mid.endswith(":free")) and mid not in candidates:
                 candidates.append(mid)
         if not candidates:
             candidates = ["openrouter/free"]
@@ -592,10 +591,17 @@ class OpenRouterClient:
         key = (api_key or "").strip()
         if not key:
             return OpenRouterTestResult(ok=False, message="Enter your OpenRouter API key first.")
+        test_model = (model or "openrouter/free").strip()
+        if test_model != "openrouter/free" and not test_model.endswith(":free"):
+            return OpenRouterTestResult(
+                ok=False,
+                message="Skipped an unverified/paid model to avoid charges. Choose openrouter/free or a catalog-verified :free model.",
+                model=test_model,
+            )
         try:
             res = self.generate_chat(
                 api_key=key,
-                model=model or "openrouter/free",
+                model=test_model,
                 messages=[{"role": "user", "content": "Reply with OK only."}],
                 timeout=timeout,
                 stream=False,

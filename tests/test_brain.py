@@ -21,11 +21,12 @@ from ultron.credentials import CredentialStore
 from ultron.exceptions import (
     ProviderConnectionError,
     ProviderError,
+    ProviderNotConfiguredError,
     RateLimitError,
     SecurityRefusalError,
     UserCancelledError,
 )
-from ultron.gemini_client import GeminiResponse
+from ultron.gemini_client import GeminiClient, GeminiResponse
 from ultron.ollama_client import OllamaResponse
 
 
@@ -75,10 +76,92 @@ def test_hybrid_routes_cloud_providers_in_requested_order(tmp_path: Path) -> Non
 
     response = brain.ask([{"role": "user", "content": "hello"}])
 
-    assert order == ["Gemini", "Groq", "OpenRouter", "Arena.ai"]
+    assert order == ["Gemini", "OpenRouter", "Groq", "Arena.ai"]
     assert response.text == "last cloud fallback"
     assert response.provider == "arena"
     assert response.fallback_used is True
+    brain.close()
+
+
+def test_gemini_test_connection_skips_paid_or_unknown_model() -> None:
+    from unittest.mock import MagicMock
+
+    client = GeminiClient()
+    client._session = MagicMock()
+    result = client.test_connection("test-key", model="gemini-4-pro")
+    assert result.ok is False
+    assert "Skipped" in result.message
+    client._session.post.assert_not_called()
+    with pytest.raises(ProviderNotConfiguredError):
+        client.generate_chat(
+            api_key="test-key",
+            model="gemini-4-pro",
+            messages=[{"role": "user", "content": "test"}],
+        )
+    client._session.post.assert_not_called()
+
+
+def test_chat_model_notices_show_gemini_model_and_only_free_candidates(tmp_path: Path) -> None:
+    cfg = UltronConfig(ai_mode=AI_MODE_GEMINI)
+    brain, gemini, _ollama = _build_brain(
+        tmp_path, cfg, gemini_key="AIzaSyHYBRIDKEY1234567890abcdefghijkl"
+    )
+    gemini.get_cached_free_models.return_value = ["gemini-3.8-flash", "gemini-3.6-flash"]
+    gemini.generate_chat.return_value = GeminiResponse(text="Hello", model="gemini-3.8-flash")
+    notices: list[str] = []
+
+    response = brain.ask(
+        [{"role": "user", "content": "Hello"}],
+        on_provider_notice=notices.append,
+    )
+
+    assert response.model == "gemini-3.8-flash"
+    assert gemini.generate_chat.call_args.kwargs["model"] == "gemini-3.8-flash"
+    assert gemini.generate_chat.call_args.kwargs["fallback_models"] == [
+        "gemini-3.8-flash", "gemini-3.6-flash"
+    ]
+    assert any("Contacting Gemini" in notice and "gemini-3.8-flash" in notice for notice in notices)
+    brain.close()
+
+
+def test_openrouter_chat_selects_free_catalog_models_only_and_names_model(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    cfg = UltronConfig(ai_mode=AI_MODE_HYBRID, local_ai_enabled=False)
+    brain, _gemini, _ollama = _build_brain(tmp_path, cfg)
+    brain.config_manager.save(
+        brain.config_manager.config,
+        new_openrouter_api_key="sk-or-v1-test-key-12345678901234567890",
+    )
+    router = MagicMock()
+    router.get_cached_catalog.return_value = []
+    router.list_models.return_value = [
+        {"id": "meta-llama/llama-3.3-70b-instruct:free", "pricing": {"prompt": "0", "completion": "0"}},
+        {"id": "qwen/qwen3-32b:free", "pricing": {"prompt": "0", "completion": "0"}},
+        {"id": "provider/paid-model", "pricing": {"prompt": "0.01", "completion": "0.02"}},
+    ]
+    router.generate_chat.return_value = SimpleNamespace(
+        text="free response", model="meta-llama/llama-3.3-70b-instruct:free", fallback_note=""
+    )
+    brain.openrouter = router
+    notices: list[str] = []
+
+    result = brain._call_openrouter(
+        brain.config_manager.config,
+        [{"role": "user", "content": "Explain this"}],
+        task_category="text",
+        on_chunk=None,
+        on_provider_notice=notices.append,
+        cancel_event=None,
+    )
+
+    assert result.text == "free response"
+    call = router.generate_chat.call_args.kwargs
+    assert call["model"].endswith(":free")
+    assert call["model"] != "provider/paid-model"
+    assert "provider/paid-model" not in call["fallback_models"]
+    assert "openrouter/free" in call["fallback_models"]
+    assert any("Contacting OpenRouter" in notice and call["model"] in notice for notice in notices)
     brain.close()
 
 
