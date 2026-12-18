@@ -303,12 +303,12 @@ def test_ui_v23_openrouter_and_task_selector(tmp_path: Path) -> None:
     root.withdraw()
     app = UltronApp(root, data_dir=data_dir)
     try:
+        app.show_page("providers")
         assert hasattr(app, "_cb_chat_task")
         assert hasattr(app, "_entry_or_key")
         assert hasattr(app, "_cb_openrouter_model")
         assert hasattr(app, "_prov_or_badge")
         assert app._var_auto_route.get() is True
-        app.show_page("providers")
         app.show_page("settings")
         app.show_page("chat")
         root.update_idletasks()
