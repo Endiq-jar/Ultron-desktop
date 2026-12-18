@@ -171,7 +171,7 @@ def test_openrouter_client_list_free_failover_auth_and_utf8(monkeypatch: pytest.
     assert "openrouter/free" in ids
     assert "google/gemma-4-31b-it:free" in ids
 
-    # 2. Paid model is allowed when explicitly configured, then model failover proceeds.
+    # 2. A configured paid ID is discarded; only free fallback candidates are tried.
     requested: list[str] = []
 
     def fake_post(url, headers=None, json=None, timeout=None, stream=False):
@@ -186,12 +186,13 @@ def test_openrouter_client_list_free_failover_auth_and_utf8(monkeypatch: pytest.
     monkeypatch.setattr(client._session, "post", fake_post)
     res = client.generate_chat(
         api_key="sk-or-v1-testkey1234567890abcdef",
-        model="openai/gpt-5",  # account-paid model is now permitted
+        model="openai/gpt-5",  # paid ID is rejected in favor of free candidates
         fallback_models=["google/gemma-4-31b-it:free", "openrouter/free"],
         messages=[{"role": "user", "content": "Hi"}],
         retry_delay_s=0.0,
     )
-    assert requested[0] == "openai/gpt-5"
+    assert requested[0] == "google/gemma-4-31b-it:free"
+    assert "openai/gpt-5" not in requested
     assert res.model == "nvidia/nemotron-3-ultra-550b-a55b:free"
     assert res.fallback_note != ""
 
