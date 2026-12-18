@@ -1,4 +1,4 @@
-"""Visual design system for ULTRON: obsidian, charcoal, and deep crimson."""
+"""Visual system for ULTRONLLM: aurora-indigo surfaces, orbital accents, and abstract sci-fi atmosphere."""
 
 from __future__ import annotations
 
@@ -6,36 +6,40 @@ import sys
 import tkinter as tk
 from tkinter import ttk
 
-# Palette — Black & charcoal base, deep crimson accent, high-contrast clean text
+# Aurora-night palette: cinematic ink, violet nebulae, and cool cyan light.
+# Tk widgets remain lightweight and responsive; the atmosphere comes from contrast,
+# restrained orbital accents, and precise spacing rather than expensive effects.
 COLORS = {
-    "bg_root": "#0A0A0D",
-    "bg_sidebar": "#101015",
-    "bg_header": "#0E0E13",
-    "bg_card": "#15151C",
-    "bg_elevated": "#1E1E27",
-    "bg_input": "#0D0D12",
-    "bg_hover": "#23232E",
-    "border": "#262633",
-    "border_strong": "#353545",
-    "border_accent": "#6E1A26",
-    "accent": "#C81E32",
-    "accent_hover": "#E0283E",
-    "accent_pressed": "#A31628",
-    "accent_muted": "#291217",
-    "text_primary": "#F2F2F6",
-    "text_secondary": "#A5A5B5",
-    "text_muted": "#6E6E80",
-    "text_on_accent": "#FFFFFF",
-    "ok": "#22C55E",
-    "ok_bg": "#102819",
-    "local": "#38BDF8",
-    "local_bg": "#0F2430",
-    "hybrid": "#F97316",
-    "hybrid_bg": "#2B190C",
-    "warn": "#F59E0B",
-    "warn_bg": "#2A200C",
-    "err": "#EF4444",
-    "err_bg": "#2C1114",
+    "bg_root": "#0B1020",
+    "bg_sidebar": "#10172B",
+    "bg_header": "#111A30",
+    "bg_card": "#151F38",
+    "bg_elevated": "#1C2947",
+    "bg_input": "#0C1428",
+    "bg_hover": "#25365A",
+    "border": "#293958",
+    "border_strong": "#3A4B70",
+    "border_accent": "#554989",
+    "accent": "#9585F5",
+    "accent_hover": "#B9ADFF",
+    "accent_pressed": "#7466D1",
+    "accent_muted": "#282548",
+    "accent_cyan": "#75DDF2",
+    "accent_violet": "#B79AFF",
+    "text_primary": "#F3F5FF",
+    "text_secondary": "#B9C5E1",
+    "text_muted": "#8290B0",
+    "text_on_accent": "#111328",
+    "ok": "#62E2B4",
+    "ok_bg": "#102B2C",
+    "local": "#78D8F5",
+    "local_bg": "#112A3B",
+    "hybrid": "#F1B67A",
+    "hybrid_bg": "#302333",
+    "warn": "#F4C76E",
+    "warn_bg": "#302A25",
+    "err": "#FF849A",
+    "err_bg": "#351C31",
 }
 
 if sys.platform == "win32":
@@ -49,8 +53,8 @@ else:
     MONO_FAMILY = "DejaVu Sans Mono"
 
 FONTS = {
-    "title": (FONT_FAMILY, 19, "bold"),
-    "heading": (FONT_FAMILY, 14, "bold"),
+    "title": (FONT_FAMILY, 22, "bold"),
+    "heading": (FONT_FAMILY, 15, "bold"),
     "subheading": (FONT_FAMILY, 11, "bold"),
     "body": (FONT_FAMILY, 10),
     "body_bold": (FONT_FAMILY, 10, "bold"),
@@ -59,13 +63,13 @@ FONTS = {
     "badge": (FONT_FAMILY, 8, "bold"),
     "mono": (MONO_FAMILY, 9),
     "mono_bold": (MONO_FAMILY, 9, "bold"),
-    "brand": (FONT_FAMILY, 13, "bold"),
-    "stat": (FONT_FAMILY, 20, "bold"),
+    "brand": (FONT_FAMILY, 14, "bold"),
+    "stat": (FONT_FAMILY, 22, "bold"),
 }
 
 
 def configure_ttk_styles(root: tk.Misc) -> ttk.Style:
-    """Apply ULTRON's dark crimson theme to ttk widgets."""
+    """Apply the aurora-indigo visual language to ttk controls."""
     style = ttk.Style(root)
     try:
         style.theme_use("clam")
@@ -136,7 +140,7 @@ def configure_ttk_styles(root: tk.Misc) -> ttk.Style:
         fieldbackground=c["bg_card"],
         foreground=c["text_primary"],
         bordercolor=c["border"],
-        rowheight=28,
+        rowheight=34,
         font=FONTS["small"],
     )
     style.map(
@@ -254,8 +258,8 @@ def make_entry(parent: tk.Misc, *, textvariable: tk.StringVar | None = None, sho
     )
 
 
-def make_card(parent: tk.Misc, *, border_color: str | None = None, padx: int = 16, pady: int = 14) -> tk.Frame:
-    """Create a clean bordered charcoal card container."""
+def make_card(parent: tk.Misc, *, border_color: str | None = None, padx: int = 18, pady: int = 16) -> tk.Frame:
+    """Create a spacious layered aurora-surface card container."""
     c = COLORS
     return tk.Frame(
         parent,
@@ -276,7 +280,7 @@ def make_badge(parent: tk.Misc, text: str, level: str = "muted") -> tk.Label:
         "hybrid": (c["hybrid_bg"], c["hybrid"]),
         "warn": (c["warn_bg"], c["warn"]),
         "error": (c["err_bg"], c["err"]),
-        "accent": (c["accent_muted"], "#F87171"),
+        "accent": (c["accent_muted"], c["accent_violet"]),
         "muted": (c["bg_elevated"], c["text_secondary"]),
     }
     bg, fg = palette.get(level, palette["muted"])
@@ -344,32 +348,16 @@ class ScrollableFrame(tk.Frame):
         self.canvas.yview_moveto(1.0)
 
 
-def draw_ultron_canvas_mark(parent: tk.Misc, size: int = 34, bg: str | None = None) -> tk.Canvas:
-    """Fallback vector mark drawn cleanly on a Tk Canvas if PNG asset cannot load."""
+def draw_ultron_canvas_mark(parent: tk.Misc, size: int = 40, bg: str | None = None) -> tk.Canvas:
+    """Draw ULTRON's abstract orbital core mark (geometric, not a character/avatar)."""
     c = COLORS
     canvas = tk.Canvas(parent, width=size, height=size, bg=bg or c["bg_sidebar"], highlightthickness=0)
-    pad = 3
-    canvas.create_polygon(
-        size * 0.3, pad,
-        size * 0.7, pad,
-        size - pad, size * 0.3,
-        size - pad, size * 0.7,
-        size * 0.7, size - pad,
-        size * 0.3, size - pad,
-        pad, size * 0.7,
-        pad, size * 0.3,
-        fill=c["bg_root"],
-        outline=c["accent"],
-        width=2,
-    )
-    canvas.create_line(
-        size * 0.33, size * 0.35,
-        size * 0.33, size * 0.65,
-        size * 0.5, size * 0.73,
-        size * 0.67, size * 0.65,
-        size * 0.67, size * 0.35,
-        fill=c["text_primary"],
-        width=2.5,
-    )
-    canvas.create_rectangle(size * 0.42, size * 0.36, size * 0.58, size * 0.44, fill=c["accent"], outline="")
+    center = size / 2
+    r = size * 0.39
+    canvas.create_oval(center-r, center-r, center+r, center+r, outline=c["border_accent"], width=1.5)
+    canvas.create_oval(center-r*0.78, center-r*0.78, center+r*0.78, center+r*0.78, outline=c["accent"], width=1.4)
+    canvas.create_oval(center-r*0.45, center-r*0.45, center+r*0.45, center+r*0.45, outline=c["accent_cyan"], width=1.2)
+    canvas.create_oval(center-2.5, center-2.5, center+2.5, center+2.5, fill=c["text_primary"], outline="")
+    canvas.create_oval(center+r*0.65-2, center-r*0.65-2, center+r*0.65+2, center-r*0.65+2, fill=c["accent_violet"], outline="")
+    canvas.create_line(center-r*0.65, center+r*0.65, center+r*0.65, center-r*0.65, fill=c["accent_cyan"], width=1)
     return canvas

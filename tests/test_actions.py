@@ -70,6 +70,62 @@ def test_safe_app_launch_on_mocked_windows() -> None:
         launch_builtin_app("powershell")
 
 
+def test_allowlisted_edge_launch_uses_explicit_executable_without_shell() -> None:
+    with patch("ultron.actions.sys.platform", "win32"), patch(
+        "ultron.actions._find_edge_executable", return_value=r"C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe"
+    ), patch("ultron.actions.subprocess.Popen") as popen:
+        result = launch_builtin_app("edge")
+
+    assert result.ok is True
+    popen.assert_called_once_with(
+        [r"C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe"], shell=False
+    )
+
+
+def test_allowlisted_app_not_installed_returns_actionable_error() -> None:
+    with patch("ultron.actions.sys.platform", "win32"), patch(
+        "ultron.actions._find_app_executable", return_value=None
+    ):
+        result = launch_builtin_app("chrome")
+
+    assert result.ok is False
+    assert "Check that it is installed" in result.message
+
+
+def test_installed_common_app_launches_without_shell() -> None:
+    with patch("ultron.actions.sys.platform", "win32"), patch(
+        "ultron.actions._find_app_executable", return_value=r"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+    ), patch("ultron.actions.subprocess.Popen") as popen:
+        result = launch_builtin_app("chrome")
+
+    assert result.ok is True
+    popen.assert_called_once_with(
+        [r"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"], shell=False
+    )
+
+
+def test_device_manager_launcher_uses_fixed_mmc_arguments() -> None:
+    with patch("ultron.actions.sys.platform", "win32"), patch("ultron.actions.subprocess.Popen") as popen:
+        result = launch_builtin_app("device_manager")
+
+    assert result.ok is True
+    popen.assert_called_once_with(["mmc.exe", "devmgmt.msc"], shell=False)
+
+
+def test_task_manager_elevation_error_is_explained_without_auto_elevation() -> None:
+    win_error = OSError("The requested operation requires elevation")
+    win_error.winerror = 740  # type: ignore[attr-defined]
+    with patch("ultron.actions.sys.platform", "win32"), patch(
+        "ultron.actions.subprocess.Popen", side_effect=win_error
+    ) as popen:
+        result = launch_builtin_app("task_manager")
+
+    assert result.ok is False
+    assert "requires elevation" in result.message
+    assert "will not bypass" in result.message
+    popen.assert_called_once_with(["taskmgr.exe"], shell=False)
+
+
 def test_sensitive_actions_require_confirmation(tmp_path: Path) -> None:
     exe = tmp_path / "tool.exe"
     exe.write_text("stub", encoding="utf-8")
@@ -90,6 +146,52 @@ def test_sensitive_actions_require_confirmation(tmp_path: Path) -> None:
     res_ok = run_allowlisted_command("hostname", confirmed=True)
     assert res_ok.ok is True
     assert res_ok.message.strip() != ""
+
+
+@pytest.mark.parametrize(
+    ("user_prompt", "browser", "query"),
+    [
+        ("open Edge and search for weather in Patna", "edge", "weather in Patna"),
+        ("open Edge and search Google for Python documentation", "edge", "Python documentation"),
+        ("launch Chrome then search for best budget laptops under 50000", "chrome", "best budget laptops under 50000"),
+    ],
+)
+def test_compound_browser_search_uses_the_requested_query(user_prompt: str, browser: str, query: str) -> None:
+    from unittest.mock import Mock
+
+    plan = parse_command(user_prompt)
+    assert plan.intent == "search_in_app"
+    assert plan.permission == PermissionLevel.SAFE
+    assert query in plan.summary
+    assert query in plan.exact_command
+    assert "search URL" in plan.exact_command
+    with patch("ultron.command_router.launch_builtin_app", return_value=Mock(ok=True)) as launch:
+        result = plan.executor(False)
+    assert result.ok
+    launch.assert_called_once_with(browser)
+    assert "google.com/search" not in plan.exact_command
+
+    # Arbitrary executable requests are not folded into the safe browser-search route.
+    assert parse_command("open Edge and run powershell").intent != "search_in_app"
+
+
+def test_compound_browser_launch_uses_argv_and_restricts_search_url() -> None:
+    with (
+        patch("ultron.actions.sys.platform", "win32"),
+        patch("ultron.actions._find_app_executable", return_value="C:/Program Files/Edge/msedge.exe"),
+        patch("ultron.actions.subprocess.Popen") as popen,
+    ):
+        result = launch_builtin_app("edge", url="https://www.google.com/search?q=Turtle+Launcher")
+    assert result.ok
+    popen.assert_called_once_with(
+        ["C:/Program Files/Edge/msedge.exe", "https://www.google.com/search?q=Turtle+Launcher"],
+        shell=False,
+    )
+
+    with pytest.raises(ActionSecurityError):
+        launch_builtin_app("edge", url="https://example.com/anything")
+    with pytest.raises(ActionSecurityError):
+        launch_builtin_app("notepad", url="https://www.google.com/search?q=test")
 
 
 def test_command_router_classifications() -> None:

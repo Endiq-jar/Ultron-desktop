@@ -338,9 +338,11 @@ def select_free_openrouter_models(
     if not auto_route:
         pref = (preferred or "openrouter/free").strip()
         if pref == "openrouter/free" or pref.endswith(":free"):
-            fallbacks = [m for m in ("openrouter/free",) if m != pref]
+            fallbacks = [mid for mid in free_ids if mid != pref]
+            if "openrouter/free" != pref and "openrouter/free" not in fallbacks:
+                fallbacks.append("openrouter/free")
             return pref, fallbacks, note
-        return "openrouter/free", [], f"Skipped non-free model '{pref}'; switched to openrouter/free."
+        return "openrouter/free", [mid for mid in free_ids if mid != "openrouter/free"], f"Skipped non-free model '{pref}'; switched to openrouter/free."
 
     # Score live catalog free models by task suitability
     scored: list[tuple[int, str]] = []
@@ -399,7 +401,7 @@ def select_free_openrouter_models(
     # Always include openrouter/free as the guaranteed-free safety fallback!
     if ranked:
         primary = ranked[0]
-        fallbacks = [m for m in ranked[1:4]]
+        fallbacks = list(ranked[1:])
         if "openrouter/free" not in fallbacks:
             fallbacks.append("openrouter/free")
         return primary, fallbacks, note

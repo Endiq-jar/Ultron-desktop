@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import json
-import sys
-import tempfile
 import tkinter as tk
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from ultron import APP_VERSION, PREVIOUS_DEFAULT_SYSTEM_INSTRUCTIONS, DEFAULT_SYSTEM_INSTRUCTION
+from ultron import (
+    APP_VERSION,
+    DEFAULT_SYSTEM_INSTRUCTION,
+    PREVIOUS_DEFAULT_SYSTEM_INSTRUCTIONS,
+)
 from ultron.action_proposals import MAX_PROPOSALS_PER_REPLY, extract_proposals
 from ultron.actions import ActionResult
 from ultron.command_router import parse_command
@@ -208,7 +210,7 @@ def test_command_router_v24_commands() -> None:
         ("Brightness 80%", PermissionLevel.SAFE, "set_brightness"),
         ("Play video lofi music", PermissionLevel.SAFE, "play_video"),
         ("Search YouTube ambient", PermissionLevel.SAFE, "search_youtube"),
-        ("Take screenshot", PermissionLevel.SAFE, "take_screenshot"),
+        ("Take screenshot", PermissionLevel.CONFIRMATION_REQUIRED, "take_screenshot"),
         ("Lock PC", PermissionLevel.SAFE, "lock_pc"),
         ("Minimize all", PermissionLevel.SAFE, "minimize_all"),
         ("List processes", PermissionLevel.SAFE, "list_processes"),

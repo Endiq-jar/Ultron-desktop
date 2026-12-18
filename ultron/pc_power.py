@@ -13,7 +13,9 @@ Security invariants:
 
 from __future__ import annotations
 
+import csv
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -344,8 +346,10 @@ def set_brightness(level: int) -> ActionResult:
         return ActionResult(ok=False, message=f"Brightness adjustment failed: {exc}")
 
 
-def take_screenshot() -> ActionResult:
-    """Capture a full-screen PNG screenshot into Pictures\\ULTRON_Screenshots."""
+def take_screenshot(*, confirmed: bool = False) -> ActionResult:
+    """Capture a full-screen PNG screenshot after explicit user approval."""
+    if not confirmed:
+        return ActionResult(ok=False, message="Screenshot capture requires explicit approval.")
     pics = get_known_folder("pictures") / "ULTRON_Screenshots"
     pics.mkdir(parents=True, exist_ok=True)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -754,6 +758,98 @@ def list_processes(top: int = 15) -> ActionResult:
         return ActionResult(ok=False, message="Install optional 'psutil' to list processes on non-Windows systems.")
 
 
+def _process_memory_rows() -> list[tuple[str, int, int]]:
+    """Return process name, PID and resident bytes using psutil or native fallbacks."""
+    try:
+        import psutil  # type: ignore[import-not-found]
+    except ImportError:
+        psutil = None
+
+    if psutil is not None:
+        rows: list[tuple[str, int, int]] = []
+        for proc in psutil.process_iter(["pid", "name", "memory_info"]):
+            try:
+                info = proc.info
+                memory = info.get("memory_info")
+                if memory is not None:
+                    rows.append((str(info.get("name") or "?"), int(info["pid"]), int(memory.rss)))
+            except Exception:
+                continue
+        return rows
+
+    if sys.platform == "win32":
+        result = subprocess.run(
+            ["tasklist.exe", "/FO", "CSV", "/NH"], shell=False,
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        if result.returncode:
+            raise OSError(result.stderr.strip() or "tasklist failed")
+        rows = []
+        for fields in csv.reader(result.stdout.splitlines()):
+            if len(fields) < 5 or not fields[1].isdigit():
+                continue
+            memory_kb = re.sub(r"[^0-9]", "", fields[4])
+            if memory_kb:
+                rows.append((fields[0], int(fields[1]), int(memory_kb) * 1024))
+        return rows
+
+    if sys.platform.startswith("linux") and Path("/proc").is_dir():
+        rows = []
+        for stat_path in Path("/proc").glob("[0-9]*/stat"):
+            try:
+                stat = stat_path.read_text(encoding="utf-8")
+                name = stat[stat.find("(") + 1:stat.rfind(")")]
+                fields = stat[stat.rfind(")") + 2:].split()
+                rss_bytes = int(fields[21]) * os.sysconf("SC_PAGE_SIZE")
+                rows.append((name, int(stat_path.parent.name), rss_bytes))
+            except (OSError, ValueError, IndexError):
+                continue
+        return rows
+    raise RuntimeError("Process memory listing requires psutil or a supported OS fallback")
+
+
+def free_memory(*, confirmed: bool = False) -> ActionResult:
+    """Close the largest eligible user app to reclaim RAM, only after explicit approval."""
+    if not confirmed:
+        return ActionResult(ok=False, message="Explicit approval is required before closing an app to free RAM.")
+    if sys.platform != "win32":
+        return ActionResult(ok=False, message=f"Closing an app to free RAM requires Windows (current OS: {sys.platform}).")
+    try:
+        rows = _process_memory_rows()
+    except Exception as exc:
+        return ActionResult(ok=False, message=f"Could not inspect process memory: {exc}")
+
+    own_name = Path(sys.executable).name.lower()
+    eligible = [
+        row for row in rows
+        if row[0].lower() not in _CRITICAL_PROCESSES
+        and row[0].lower() != own_name
+        and row[2] > 0
+    ]
+    if not eligible:
+        return ActionResult(ok=False, message="No eligible user application was found to close.")
+    name, pid, rss = max(eligible, key=lambda row: row[2])
+    if name.lower() in _CRITICAL_PROCESSES:
+        return ActionResult(ok=False, message=f"Refusing to close protected system process {name}.")
+    try:
+        # Target one selected PID, rather than /IM which can kill every app instance.
+        result = subprocess.run(
+            ["taskkill.exe", "/PID", str(pid)], shell=False,
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return ActionResult(ok=False, message=f"Could not close {name} (PID {pid}): {exc}")
+    output = (result.stdout or result.stderr or "").strip()
+    if result.returncode == 0:
+        return ActionResult(
+            ok=True,
+            message=(f"Requested Windows to close {name} (PID {pid}, about {rss / (1024 ** 2):.0f} MB resident). "
+                     "Unsaved work may be lost. Check RAM again shortly; Windows may reclaim memory asynchronously."),
+            data={"process": name, "pid": pid, "resident_bytes": rss},
+        )
+    return ActionResult(ok=False, message=output or f"Could not close {name} (PID {pid}).")
+
+
 def delete_to_recycle_bin(file_path: str | Path, *, confirmed: bool = False) -> ActionResult:
     """Send a single non-sensitive file/folder to the Recycle Bin (recoverable) after approval."""
     if not confirmed:
@@ -798,6 +894,82 @@ def delete_to_recycle_bin(file_path: str | Path, *, confirmed: bool = False) -> 
         return ActionResult(ok=False, message=f"Recycle Bin operation cancelled or failed (code {rc}).")
     except Exception as exc:
         return ActionResult(ok=False, message=f"Failed to send file to Recycle Bin: {exc}")
+
+
+def read_screen_text(*, confirmed: bool = False, max_chars: int = 12_000) -> ActionResult:
+    """OCR the current desktop in memory after explicit approval; never saves an image."""
+    if not confirmed:
+        return ActionResult(ok=False, message="Screen reading requires explicit approval.")
+    if sys.platform != "win32":
+        return ActionResult(ok=False, message="Screen OCR is available on Windows only.")
+    try:
+        import pytesseract  # type: ignore[import-not-found]
+        from PIL import ImageGrab  # type: ignore[import-not-found]
+    except ImportError as exc:
+        missing = "Pillow" if "PIL" in str(exc) else "pytesseract"
+        return ActionResult(ok=False, message=f"Screen OCR needs optional package {missing} and a local Tesseract OCR installation.")
+    try:
+        with ImageGrab.grab() as image:
+            if image.width * image.height > 40_000_000:
+                image.thumbnail((6_000, 6_000))
+            text = str(pytesseract.image_to_string(image, timeout=15) or "").strip()
+        from .logger import redact_secrets
+
+        text = redact_secrets(text)[:max(1, min(int(max_chars), 12_000))]
+        if not text:
+            return ActionResult(ok=True, message="No readable text was detected on screen.", data={"text": ""})
+        return ActionResult(ok=True, message=f"OCR text from the current screen (redacted and bounded):\n{text}", data={"text": text})
+    except Exception as exc:  # noqa: BLE001 - OCR engine errors are reported, not retried
+        return ActionResult(ok=False, message=f"Screen OCR failed ({type(exc).__name__}). Verify Tesseract is installed and available locally.")
+
+
+def clipboard_read(*, confirmed: bool = False, max_chars: int = 32_768) -> ActionResult:
+    """Read bounded plain text from the Windows clipboard after explicit approval."""
+    if not confirmed:
+        return ActionResult(ok=False, message="Clipboard reading requires explicit approval.")
+    if sys.platform != "win32":
+        return ActionResult(ok=False, message="Clipboard text reading is available on Windows only.")
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.OpenClipboard.restype = wintypes.BOOL
+    user32.GetClipboardData.argtypes = [wintypes.UINT]
+    user32.GetClipboardData.restype = wintypes.HANDLE
+    user32.CloseClipboard.argtypes = []
+    user32.CloseClipboard.restype = wintypes.BOOL
+    kernel32.GlobalSize.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalSize.restype = ctypes.c_size_t
+    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalUnlock.restype = wintypes.BOOL
+    if not user32.OpenClipboard(None):
+        return ActionResult(ok=False, message="Could not open the clipboard.")
+    handle = None
+    pointer = None
+    try:
+        handle = user32.GetClipboardData(13)  # CF_UNICODETEXT
+        if not handle:
+            return ActionResult(ok=False, message="Clipboard does not contain plain Unicode text.")
+        size_bytes = int(kernel32.GlobalSize(handle))
+        limit = max(1, min(int(max_chars), 32_768))
+        char_count = max(0, min(size_bytes // 2, limit))
+        pointer = kernel32.GlobalLock(handle)
+        if not pointer or char_count == 0:
+            return ActionResult(ok=False, message="Clipboard text is empty or unavailable.")
+        text = ctypes.wstring_at(pointer, char_count).split("\0", 1)[0]
+        from .logger import redact_secrets
+
+        safe_text = redact_secrets(text)[:limit]
+        truncation = " [truncated]" if len(text) > limit else ""
+        return ActionResult(ok=True, message=f"Clipboard text{truncation}:\n{safe_text}", data={"text": safe_text})
+    finally:
+        if pointer:
+            kernel32.GlobalUnlock(handle)
+        user32.CloseClipboard()
 
 
 def clipboard_copy(text: str) -> ActionResult:

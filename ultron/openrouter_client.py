@@ -1,11 +1,7 @@
-"""OpenRouter Free-Only API client (OpenAI-compatible /api/v1/chat/completions).
+"""OpenRouter OpenAI-compatible API client for verified free chat models.
 
-SECURITY & ZERO-COST GUARANTEES:
-- API keys are sent exclusively in the ``Authorization: Bearer`` HTTP header.
-- Keys are never logged, printed, or embedded in error messages.
-- ONLY free models (``openrouter/free`` or IDs ending in ``:free`` with $0 pricing)
-  are ever listed or requested — ULTRON refuses to silently route to paid models.
-- Uses strict UTF-8 streaming decoding so em-dashes, quotes, and Unicode never glitch.
+Keys are sent only as bearer headers and redacted from logs/errors. Ordinary chat
+accepts only ``openrouter/free`` and ``:free`` model IDs; streaming uses strict UTF-8 decoding.
 """
 
 from __future__ import annotations
@@ -36,12 +32,12 @@ from .task_router import is_free_openrouter_pricing
 
 logger = get_logger("openrouter_client")
 
-_RETRYABLE_STATUS_CODES = frozenset({404, 429, 500, 502, 503, 504})
+_RETRYABLE_STATUS_CODES = frozenset({402, 404, 408, 429, 500, 502, 503, 504})
 
 
 @dataclass
 class OpenRouterModelInfo:
-    """Metadata for one verified FREE OpenRouter model."""
+    """Metadata for one account-accessible OpenRouter model."""
 
     id: str
     name: str
@@ -116,14 +112,14 @@ def _raise_for_openrouter_error(response: requests.Response, model_id: str) -> N
         )
     if code == 402:
         raise ProviderError(
-            f"OpenRouter returned HTTP 402 ({detail}). Free :free models require a non-negative account balance.",
+            f"OpenRouter returned HTTP 402 ({detail}). Check the account's balance or model billing requirements.",
             provider="openrouter",
             status_code=code,
             recoverable=True,
         )
     if code == 404:
         raise ModelUnavailableError(
-            f"Free OpenRouter model '{model_id}' is currently unavailable (HTTP 404: {detail}).",
+            f"OpenRouter model '{model_id}' is currently unavailable (HTTP 404: {detail}).",
             provider="openrouter",
             status_code=code,
         )
@@ -131,7 +127,7 @@ def _raise_for_openrouter_error(response: requests.Response, model_id: str) -> N
         rem = response.headers.get("X-RateLimit-Remaining", "")
         hint = f" (remaining: {rem})" if rem else ""
         raise RateLimitError(
-            f"OpenRouter free rate limit reached on '{model_id}'{hint}. {detail}.",
+            f"OpenRouter rate limit reached on '{model_id}'{hint}. {detail}.",
             provider="openrouter",
             status_code=code,
         )
@@ -144,12 +140,13 @@ def _raise_for_openrouter_error(response: requests.Response, model_id: str) -> N
 
 
 class OpenRouterClient:
-    """Thread-safe REST client for OpenRouter's free-tier models."""
+    """Thread-safe REST client for OpenRouter account models (free or paid)."""
 
     def __init__(self, base_url: str = OPENROUTER_API_BASE) -> None:
         self.base_url = base_url.rstrip("/")
         self._session = requests.Session()
         self._cached_catalog: list[dict[str, Any]] = []
+        self._catalog_complete = False
         self._cache_lock = threading.Lock()
 
     def close(self) -> None:
@@ -170,11 +167,19 @@ class OpenRouterClient:
         }
 
     def get_cached_catalog(self) -> list[dict[str, Any]]:
+        """Return the full account catalog only after a non-free-only fetch."""
         with self._cache_lock:
-            return list(self._cached_catalog)
+            return list(self._cached_catalog) if self._catalog_complete else []
 
     def list_free_models(self, api_key: str = "", *, timeout: int = 20) -> list[OpenRouterModelInfo]:
-        """Fetch live OpenRouter catalog and return strictly FREE ($0) chat models."""
+        """Fetch live OpenRouter catalog of free models (for the legacy Settings picker)."""
+        return self._list_models(api_key, timeout=timeout, free_only=True)
+
+    def list_models(self, api_key: str = "", *, timeout: int = 20) -> list[dict[str, Any]]:
+        """Fetch all OpenRouter catalog models available for chat; model usage can be paid."""
+        return [model.raw for model in self._list_models(api_key, timeout=timeout, free_only=False) if model.raw]
+
+    def _list_models(self, api_key: str, *, timeout: int, free_only: bool) -> list[OpenRouterModelInfo]:
         key = (api_key or "").strip()
         if key:
             register_secret_for_redaction(key)
@@ -206,12 +211,11 @@ class OpenRouterClient:
 
         raw_list = data.get("data") or []
         free_models: list[OpenRouterModelInfo] = []
-        raw_free: list[dict[str, Any]] = []
+        raw_selected: list[dict[str, Any]] = []
+        raw_account_catalog = [entry for entry in raw_list if isinstance(entry, dict)]
 
-        for entry in raw_list:
-            if not isinstance(entry, dict):
-                continue
-            if not is_free_openrouter_pricing(entry):
+        for entry in raw_account_catalog:
+            if free_only and not is_free_openrouter_pricing(entry):
                 continue
             mid = str(entry.get("id", "")).strip()
             if not mid:
@@ -220,7 +224,7 @@ class OpenRouterClient:
             in_mods = tuple(str(x).lower() for x in (arch.get("input_modalities") or ["text"]))
             out_mods = tuple(str(x).lower() for x in (arch.get("output_modalities") or ["text"]))
             params = {str(x).lower() for x in (entry.get("supported_parameters") or [])}
-            raw_free.append(entry)
+            raw_selected.append(entry)
             free_models.append(
                 OpenRouterModelInfo(
                     id=mid,
@@ -238,10 +242,12 @@ class OpenRouterClient:
         if not any(m.id == "openrouter/free" for m in free_models):
             free_models.insert(0, OpenRouterModelInfo(id="openrouter/free", name="OpenRouter Free Models Router"))
 
-        with self._cache_lock:
-            self._cached_catalog = raw_free
+        if not free_only:
+            with self._cache_lock:
+                self._cached_catalog = raw_selected
+                self._catalog_complete = True
 
-        logger.info("Loaded %d verified FREE OpenRouter model(s).", len(free_models))
+        logger.info("Loaded %d OpenRouter %s model(s).", len(free_models), "free" if free_only else "account")
         return free_models
 
     def get_key_quota_summary(self, api_key: str, *, timeout: int = 12) -> str:
@@ -287,7 +293,7 @@ class OpenRouterClient:
         retry_delay_s: float = 0.8,
         attachments: list[Any] | None = None,
     ) -> OpenRouterResponse:
-        """Send chat completion strictly to free OpenRouter models (never paid)."""
+        """Send chat completion to OpenRouter models; paid models may incur account charges."""
         key = (api_key or "").strip()
         if not key:
             raise ProviderNotConfiguredError(
@@ -296,16 +302,10 @@ class OpenRouterClient:
             )
         register_secret_for_redaction(key)
 
-        # Enforce zero-cost guard at the HTTP client boundary!
         candidates: list[str] = []
-        for raw_id in [model, *(fallback_models or []), "openrouter/free"]:
+        for raw_id in [model, *(fallback_models or [])]:
             mid = (raw_id or "").strip()
-            if not mid:
-                continue
-            if mid != "openrouter/free" and not mid.endswith(":free"):
-                logger.warning("Blocked non-free OpenRouter model '%s' — enforcing free-only policy.", mid)
-                continue
-            if mid not in candidates:
+            if mid and (mid == "openrouter/free" or mid.endswith(":free")) and mid not in candidates:
                 candidates.append(mid)
         if not candidates:
             candidates = ["openrouter/free"]
@@ -358,9 +358,17 @@ class OpenRouterClient:
 
             if idx > 0:
                 if on_notice is not None:
-                    on_notice(f"Free model '{candidates[idx - 1]}' unavailable/rate-limited. Trying '{model_id}'...")
+                    on_notice(f"OpenRouter model '{candidates[idx - 1]}' unavailable/rate-limited. Trying '{model_id}'...")
                 if retry_delay_s > 0:
                     time.sleep(min(retry_delay_s, 1.5))
+
+            candidate_streamed = False
+
+            def _candidate_chunk(chunk: str) -> None:
+                nonlocal candidate_streamed
+                candidate_streamed = True
+                if on_chunk is not None:
+                    on_chunk(chunk)
 
             payload: dict[str, Any] = {
                 "model": model_id,
@@ -376,7 +384,7 @@ class OpenRouterClient:
                         requested_model=model_id,
                         payload=payload,
                         timeout=timeout,
-                        on_chunk=on_chunk,
+                        on_chunk=_candidate_chunk,
                         cancel_event=cancel_event,
                     )
                 else:
@@ -388,15 +396,20 @@ class OpenRouterClient:
                         cancel_event=cancel_event,
                     )
                 if idx > 0:
-                    res.fallback_note = f"Switched from '{primary_model}' to free backup '{res.model}'."
+                    res.fallback_note = f"Switched from '{primary_model}' to account model '{res.model}'."
                 return res
             except (UserCancelledError, SecurityRefusalError, AuthenticationError):
                 raise
             except ProviderError as exc:
                 last_err = exc
-                if exc.status_code in _RETRYABLE_STATUS_CODES and idx + 1 < len(candidates):
+                if (
+                    not candidate_streamed
+                    and exc.recoverable
+                    and (exc.status_code is None or exc.status_code in _RETRYABLE_STATUS_CODES)
+                    and idx + 1 < len(candidates)
+                ):
                     logger.warning(
-                        "OpenRouter free model '%s' failed (HTTP %s); trying next free model.",
+                        "OpenRouter model '%s' failed (HTTP %s); trying next available model.",
                         model_id,
                         exc.status_code,
                     )
@@ -578,17 +591,24 @@ class OpenRouterClient:
         key = (api_key or "").strip()
         if not key:
             return OpenRouterTestResult(ok=False, message="Enter your OpenRouter API key first.")
+        test_model = (model or "openrouter/free").strip()
+        if test_model != "openrouter/free" and not test_model.endswith(":free"):
+            return OpenRouterTestResult(
+                ok=False,
+                message="Skipped an unverified/paid model to avoid charges. Choose openrouter/free or a catalog-verified :free model.",
+                model=test_model,
+            )
         try:
             res = self.generate_chat(
                 api_key=key,
-                model=model or "openrouter/free",
+                model=test_model,
                 messages=[{"role": "user", "content": "Reply with OK only."}],
                 timeout=timeout,
                 stream=False,
                 retry_delay_s=0.3,
             )
             quota = self.get_key_quota_summary(key, timeout=10)
-            msg = f"OpenRouter Free connected via '{res.model}'!"
+            msg = f"OpenRouter connected via '{res.model}'."
             if quota:
                 msg += f"  ({quota})"
             return OpenRouterTestResult(ok=True, message=msg, model=res.model, quota_summary=quota)

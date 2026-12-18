@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import queue
 import threading
 import time
 import tkinter as tk
@@ -11,17 +12,214 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from ultron.action_proposals import ActionProposal
 from ultron.app import NAV_ITEMS, UltronApp
 from ultron.brain import UltronBrain
 from ultron.config import ConfigManager
 from ultron.credentials import CredentialStore
 from ultron.gemini_client import GeminiResponse
+from ultron.security import PermissionLevel
 
 
 def _has_display() -> bool:
     if os.name == "nt":
         return True
     return bool(os.environ.get("DISPLAY"))
+
+
+def test_continue_gui_task_sends_action_result_for_a_fresh_screen_frame() -> None:
+    app = UltronApp.__new__(UltronApp)
+    app._screen_share_active = True
+    app._chat_busy = False
+    app._chat_input = MagicMock()
+    app._send_chat_message = MagicMock()
+    proposal = ActionProposal(
+        action="click_screen",
+        title="Click Screen Position",
+        permission=PermissionLevel.CONFIRMATION_REQUIRED,
+        reason="Explicitly approved click",
+        preview="Single left click at x=120, y=80",
+    )
+
+    app._continue_gui_task(proposal, "Clicked screen position (120, 80).")
+
+    app._chat_input.delete.assert_called_once_with("1.0", tk.END)
+    prompt = app._chat_input.insert.call_args.args[1]
+    assert "click_screen" in prompt
+    assert "120, y=80" in prompt
+    assert "Clicked screen position" in prompt
+    app._send_chat_message.assert_called_once_with()
+
+
+def test_live_screen_worker_sends_a_read_only_frame_at_one_fps(monkeypatch) -> None:
+    class StopAfterWait:
+        stopped = False
+        waited_for = None
+
+        def is_set(self) -> bool:
+            return self.stopped
+
+        def wait(self, timeout: float) -> bool:
+            self.waited_for = timeout
+            self.stopped = True
+            return True
+
+    app = UltronApp.__new__(UltronApp)
+    app._closing = False
+    app._chat_busy = False
+    app._live_screen_frame_count = 0
+    app._emit = MagicMock()
+    app.brain = MagicMock()
+    app.brain.ask.return_value = MagicMock(
+        text="A browser window is open.",
+        provider_badge="GEMINI",
+    )
+    frame = MagicMock(extension=".png")
+    monkeypatch.setattr("ultron.app.capture_screen_attachment", lambda: frame)
+    stop_event = StopAfterWait()
+
+    app._live_screen_worker(stop_event)  # type: ignore[arg-type]
+
+    app.brain.ask.assert_called_once()
+    args, kwargs = app.brain.ask.call_args
+    assert "read-only" in args[0][0]["content"]
+    assert kwargs["attachments"] == [frame]
+    assert kwargs["attached_extension"] == ".png"
+    assert kwargs["cancel_event"] is stop_event
+    assert app._emit.call_args.args[0] == "live_screen_frame"
+    assert app._emit.call_args.args[1][1:] == (1, "GEMINI", "A browser window is open.")
+    assert stop_event.waited_for <= 1.0
+
+
+def test_screen_share_is_session_opt_in_and_can_be_stopped(monkeypatch) -> None:
+    app = UltronApp.__new__(UltronApp)
+    app._screen_share_active = False
+    app._live_screen_stop_event = None
+    app._btn_screen_share = MagicMock()
+    app._chat_status_lbl = MagicMock()
+    app._spawn = MagicMock()
+    app.root = MagicMock()
+    ask = MagicMock(return_value=False)
+    monkeypatch.setattr("ultron.app.messagebox.askyesno", ask)
+
+    app._toggle_screen_share()
+    assert not app._screen_share_active
+    assert "up to 60 screenshots per minute" in ask.call_args.args[1]
+    assert "fallback providers may" in ask.call_args.args[1]
+    app._btn_screen_share.configure.assert_not_called()
+
+    ask.return_value = True
+    app._toggle_screen_share()
+    assert app._screen_share_active
+    app._btn_screen_share.configure.assert_called_once_with(text="Live Screen: ON · Stop")
+    stop_event = app._live_screen_stop_event
+    app._spawn.assert_called_once_with(app._live_screen_worker, stop_event)
+
+    app._toggle_screen_share()
+    assert not app._screen_share_active
+    assert stop_event.is_set()
+    app._btn_screen_share.configure.assert_called_with(text="Share Screen: Off")
+
+
+def test_shell_console_requires_full_consent_and_exact_command_approval() -> None:
+    app = UltronApp.__new__(UltronApp)
+    app._var_shell_command = MagicMock()
+    app._var_shell_command.get.return_value = "Get-Process"
+    app._var_shell_command.set = MagicMock()
+    app._var_shell_choice = MagicMock()
+    app._var_shell_choice.get.return_value = "PowerShell"
+    app.config_manager = MagicMock()
+    app.config_manager.config.allow_consented_commands = True
+    app._confirm_modal = MagicMock(return_value=False)
+    app._append_cmd_log = MagicMock()
+    app._run_plan_async = MagicMock()
+
+    app._run_shell_console_command()
+
+    app._confirm_modal.assert_called_once()
+    assert app._confirm_modal.call_args.kwargs["exact_command"] == "Get-Process"
+    app._run_plan_async.assert_not_called()
+    assert "CANCELLED" in app._append_cmd_log.call_args.args[0]
+
+
+def test_shell_console_refuses_when_full_consent_is_disabled() -> None:
+    app = UltronApp.__new__(UltronApp)
+    app._var_shell_command = MagicMock()
+    app._var_shell_command.get.return_value = "Get-Process"
+    app._var_shell_choice = MagicMock()
+    app._var_shell_choice.get.return_value = "PowerShell"
+    app.config_manager = MagicMock()
+    app.config_manager.config.allow_consented_commands = False
+    app._confirm_modal = MagicMock()
+    app._append_cmd_log = MagicMock()
+
+    app._run_shell_console_command()
+
+    app._confirm_modal.assert_not_called()
+    assert "Full Consent Mode" in app._append_cmd_log.call_args.args[0]
+
+
+def test_failed_action_retry_requires_fresh_approval() -> None:
+    app = UltronApp.__new__(UltronApp)
+    app._confirm_modal = MagicMock(side_effect=[False, True])
+    app._launch_proposal_worker = MagicMock()
+    retry_button = MagicMock()
+    card = MagicMock()
+    card._ultron_retry_button = retry_button
+    proposal = ActionProposal(
+        action="run_shell",
+        title="PowerShell command",
+        permission=PermissionLevel.CONFIRMATION_REQUIRED,
+        reason="Review command",
+        preview="Get-Process",
+        executor=MagicMock(),
+    )
+    status = MagicMock()
+    badge = MagicMock()
+
+    app._retry_proposal_action(proposal, status, badge, card, "Exit code 1")
+    app._launch_proposal_worker.assert_not_called()
+    app._confirm_modal.assert_called_once()
+    assert app._confirm_modal.call_args.kwargs["exact_command"] == "Get-Process"
+
+    app._retry_proposal_action(proposal, status, badge, card, "Exit code 1")
+    retry_button.configure.assert_called_once_with(state=tk.DISABLED, text="Retrying…")
+    app._launch_proposal_worker.assert_called_once_with(
+        proposal, status, badge, card, auto_executed=False
+    )
+
+
+def test_chat_queue_pump_survives_ui_callback_failure() -> None:
+    app = UltronApp.__new__(UltronApp)
+    app._closing = False
+    app._chat_busy = True
+    app._chat_cancel = threading.Event()
+    app._ui_queue = queue.Queue()
+    app._ui_queue.put(("chat_done", ("conversation", None)))
+    app._ui_queue.put(("chat_chunk", "later event"))
+    app._stop_pulse = MagicMock()
+    app._btn_send = MagicMock()
+    app._btn_stop = MagicMock()
+    app._chat_status_lbl = MagicMock()
+    app._stream_text_widget = None
+    app._stream_meta_label = None
+    app._stream_notice_label = None
+    app._stream_proposals_host = None
+    app._stream_buffer = []
+    app._stream_first_chunk = True
+    app._stream_max_height = 1
+    app._dispatch_ui_event = MagicMock(side_effect=[RuntimeError("stale chat widget"), None])
+    app.root = MagicMock()
+
+    app._start_queue_pump()
+
+    assert app._dispatch_ui_event.call_count == 2
+    assert app._chat_busy is False
+    assert app._chat_cancel is None
+    app._btn_send.configure.assert_called_once_with(state=tk.NORMAL)
+    app._btn_stop.configure.assert_called_once_with(state=tk.DISABLED)
+    assert "Reopen this conversation" in app._chat_status_lbl.configure.call_args.kwargs["text"]
+    app.root.after.assert_called_once_with(40, app._start_queue_pump)
 
 
 @pytest.mark.skipif(not _has_display(), reason="No GUI display available (run under xvfb-run).")

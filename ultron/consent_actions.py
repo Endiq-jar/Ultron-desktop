@@ -27,7 +27,12 @@ from pathlib import Path
 
 from .actions import ActionResult, get_known_folder
 from .exceptions import ActionSecurityError
-from .file_io import save_bytes_to_file, save_content_to_file, unique_download_path
+from .file_io import (
+    get_downloads_directory,
+    save_bytes_to_file,
+    save_content_to_file,
+    unique_download_path,
+)
 from .logger import get_logger, redact_secrets
 from .security import PermissionLevel, _is_sensitive_path
 
@@ -50,6 +55,27 @@ _HARD_DENY_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "Tampering with ULTRON's encrypted/isolated secret store or SAM hive is permanently blocked.",
         re.compile(r"(\.secrets\.json|ntds\.dit|sam\.hiv|hklm\\(sam|security|system))", re.IGNORECASE),
+    ),
+    (
+        "Disabling antivirus, firewall, or UAC protections is permanently blocked.",
+        re.compile(r"(set-mppreference.*disable|disablerealtimemonitoring|disablebehaviormonitoring|add-mppreference.*exclusion|advfirewall.*state\s+off|disable\s+(defender|antivirus|firewall|uac)|bcdedit\s+/set)", re.IGNORECASE),
+    ),
+    (
+        "Silent software installation and remote script execution are permanently blocked.",
+        re.compile(r"(\bwinget\s+install.*--silent|\bmsiexec\s+.*(/qn|/quiet)|\bchoco\s+install.*-y|\b(curl|wget|iwr|invoke-webrequest)\b.*\|\s*(bash|sh|powershell|pwsh|cmd|iex)|\biex\s*\(|\binvoke-expression\b|\bdownloadstring\s*\(|\bcertutil\b.*-urlcache|\bbitsadmin\b.*/transfer)", re.IGNORECASE),
+    ),
+    (
+        "Startup persistence, arbitrary scheduled tasks, and unauthorized account creation are permanently blocked.",
+        re.compile(
+            r"(currentversion\\run|\bschtasks(?:\.exe)?\s+/(create|change|delete|run|end)\b|"
+            r"\b(register|new|set|unregister)-scheduledtask[a-z]*\b|"
+            r"\bnet\s+user\s+.*\s+/add\b|\bnet\s+localgroup\s+administrators\b)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "Obfuscated command payloads and outbound file exfiltration are permanently blocked.",
+        re.compile(r"((?:^|\s)-enc(?:odedcommand)?\s+[A-Za-z0-9+/=]{12,}|\bcurl\b.*(?:-F|--upload-file|-T)\s|\binvoke-webrequest\b.*-method\s+post)", re.IGNORECASE),
     ),
 )
 
@@ -120,14 +146,15 @@ def run_shell_command(
     if sh not in ("powershell", "pwsh", "cmd", "bash", "sh"):
         sh = "powershell" if sys.platform == "win32" else "bash"
 
-    level, _label, warning = assess_consent_command(command, shell=sh)
+    # This argument selects an allowed command dialect for classification only.
+    level, _label, warning = assess_consent_command(command, shell=sh)  # nosec B604
     if level == PermissionLevel.DENIED:
         raise ActionSecurityError(warning)
 
     if sys.platform == "win32":
         if sh in ("powershell", "pwsh"):
             exe = shutil.which("pwsh") if sh == "pwsh" else None
-            argv = [exe or "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command]
+            argv = [exe or "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command]
         elif sh == "cmd":
             argv = ["cmd.exe", "/c", command]
         else:
@@ -255,8 +282,17 @@ def launch_any_target(target: str, *, confirmed: bool = False) -> ActionResult:
     if not raw:
         return ActionResult(ok=False, message="Launch target cannot be empty.")
     p = Path(raw).expanduser()
-    if _is_sensitive_path(p):
-        raise ActionSecurityError(f"Refusing to open sensitive credential path '{p.name}'.")
+    resolved = p.resolve(strict=False)
+    if _is_sensitive_path(resolved):
+        raise ActionSecurityError(f"Refusing to open sensitive credential path '{resolved.name}'.")
+    downloads_root = get_downloads_directory().resolve(strict=False)
+    executable_extensions = {".exe", ".msi", ".com", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jar"}
+    try:
+        in_downloads = resolved.is_relative_to(downloads_root)
+    except AttributeError:  # Python versions before Path.is_relative_to
+        in_downloads = downloads_root == resolved or downloads_root in resolved.parents
+    if in_downloads and resolved.suffix.lower() in executable_extensions:
+        raise ActionSecurityError("ULTRON will not launch an executable or script from its Downloads folder. Review it and launch manually only if you trust it.")
     try:
         if sys.platform == "win32":
             os.startfile(raw)  # type: ignore[attr-defined]
@@ -287,7 +323,13 @@ def save_ai_file_artifact(
     if dest_path is not None:
         target = Path(dest_path)
     else:
-        base = get_known_folder(folder) if folder.lower() in ("downloads", "desktop", "documents", "pictures", "music", "videos") else Path(folder).expanduser()
+        normalized_folder = folder.lower()
+        if normalized_folder == "downloads":
+            base = get_downloads_directory()
+        elif normalized_folder in ("desktop", "documents", "pictures", "music", "videos"):
+            base = get_known_folder(normalized_folder)
+        else:
+            base = Path(folder).expanduser()
         target = unique_download_path(base, filename)
     if content_base64:
         try:
