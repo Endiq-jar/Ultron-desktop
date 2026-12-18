@@ -51,27 +51,73 @@ def test_continue_gui_task_sends_action_result_for_a_fresh_screen_frame() -> Non
     app._send_chat_message.assert_called_once_with()
 
 
+def test_live_screen_worker_sends_a_read_only_frame_at_one_fps(monkeypatch) -> None:
+    class StopAfterWait:
+        stopped = False
+        waited_for = None
+
+        def is_set(self) -> bool:
+            return self.stopped
+
+        def wait(self, timeout: float) -> bool:
+            self.waited_for = timeout
+            self.stopped = True
+            return True
+
+    app = UltronApp.__new__(UltronApp)
+    app._closing = False
+    app._chat_busy = False
+    app._live_screen_frame_count = 0
+    app._emit = MagicMock()
+    app.brain = MagicMock()
+    app.brain.ask.return_value = MagicMock(
+        text="A browser window is open.",
+        provider_badge="GEMINI",
+    )
+    frame = MagicMock(extension=".png")
+    monkeypatch.setattr("ultron.app.capture_screen_attachment", lambda: frame)
+    stop_event = StopAfterWait()
+
+    app._live_screen_worker(stop_event)  # type: ignore[arg-type]
+
+    app.brain.ask.assert_called_once()
+    args, kwargs = app.brain.ask.call_args
+    assert "read-only" in args[0][0]["content"]
+    assert kwargs["attachments"] == [frame]
+    assert kwargs["attached_extension"] == ".png"
+    assert kwargs["cancel_event"] is stop_event
+    assert app._emit.call_args.args[0] == "live_screen_frame"
+    assert app._emit.call_args.args[1][1:] == (1, "GEMINI", "A browser window is open.")
+    assert stop_event.waited_for <= 1.0
+
+
 def test_screen_share_is_session_opt_in_and_can_be_stopped(monkeypatch) -> None:
     app = UltronApp.__new__(UltronApp)
     app._screen_share_active = False
+    app._live_screen_stop_event = None
     app._btn_screen_share = MagicMock()
     app._chat_status_lbl = MagicMock()
+    app._spawn = MagicMock()
     app.root = MagicMock()
     ask = MagicMock(return_value=False)
     monkeypatch.setattr("ultron.app.messagebox.askyesno", ask)
 
     app._toggle_screen_share()
     assert not app._screen_share_active
-    assert "selected cloud AI provider" in ask.call_args.args[1]
+    assert "up to 60 screenshots per minute" in ask.call_args.args[1]
+    assert "fallback providers may" in ask.call_args.args[1]
     app._btn_screen_share.configure.assert_not_called()
 
     ask.return_value = True
     app._toggle_screen_share()
     assert app._screen_share_active
-    app._btn_screen_share.configure.assert_called_once_with(text="Screen Share: ON · Stop")
+    app._btn_screen_share.configure.assert_called_once_with(text="Live Screen: ON · Stop")
+    stop_event = app._live_screen_stop_event
+    app._spawn.assert_called_once_with(app._live_screen_worker, stop_event)
 
     app._toggle_screen_share()
     assert not app._screen_share_active
+    assert stop_event.is_set()
     app._btn_screen_share.configure.assert_called_with(text="Share Screen: Off")
 
 

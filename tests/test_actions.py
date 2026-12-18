@@ -148,23 +148,30 @@ def test_sensitive_actions_require_confirmation(tmp_path: Path) -> None:
     assert res_ok.message.strip() != ""
 
 
-def test_compound_edge_search_routes_to_safe_typed_action() -> None:
+@pytest.mark.parametrize(
+    ("user_prompt", "browser", "query"),
+    [
+        ("open Edge and search for weather in Patna", "edge", "weather in Patna"),
+        ("open Edge and search Google for Python documentation", "edge", "Python documentation"),
+        ("launch Chrome then search for best budget laptops under 50000", "chrome", "best budget laptops under 50000"),
+    ],
+)
+def test_compound_browser_search_uses_the_requested_query(user_prompt: str, browser: str, query: str) -> None:
     from unittest.mock import Mock
 
-    plan = parse_command("open Edge and search Turtle Launcher")
+    plan = parse_command(user_prompt)
     assert plan.intent == "search_in_app"
     assert plan.permission == PermissionLevel.SAFE
-    assert "Turtle+Launcher" in plan.exact_command
+    assert query in plan.summary
+    assert query in plan.exact_command
+    assert "search URL" in plan.exact_command
     with patch("ultron.command_router.launch_builtin_app", return_value=Mock(ok=True)) as launch:
         result = plan.executor(False)
     assert result.ok
-    launch.assert_called_once_with(
-        "edge", url="https://www.google.com/search?q=Turtle+Launcher"
-    )
+    launch.assert_called_once_with(browser)
+    assert "google.com/search" not in plan.exact_command
 
-    # Similar task wording is recognized, but arbitrary executable/URL requests
-    # are not folded into the safe browser-search route.
-    assert parse_command("open Edge and search for Turtle Launcher").intent == "search_in_app"
+    # Arbitrary executable requests are not folded into the safe browser-search route.
     assert parse_command("open Edge and run powershell").intent != "search_in_app"
 
 
