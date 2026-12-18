@@ -70,6 +70,40 @@ def test_safe_app_launch_on_mocked_windows() -> None:
         launch_builtin_app("powershell")
 
 
+def test_allowlisted_edge_launch_uses_explicit_executable_without_shell() -> None:
+    with patch("ultron.actions.sys.platform", "win32"), patch(
+        "ultron.actions._find_edge_executable", return_value=r"C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe"
+    ), patch("ultron.actions.subprocess.Popen") as popen:
+        result = launch_builtin_app("edge")
+
+    assert result.ok is True
+    popen.assert_called_once_with(
+        [r"C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe"], shell=False
+    )
+
+
+def test_allowlisted_app_without_launcher_returns_actionable_error() -> None:
+    with patch("ultron.actions.sys.platform", "win32"):
+        result = launch_builtin_app("chrome")
+
+    assert result.ok is False
+    assert "no Windows launcher configured" in result.message
+
+
+def test_task_manager_elevation_error_is_explained_without_auto_elevation() -> None:
+    win_error = OSError("The requested operation requires elevation")
+    win_error.winerror = 740  # type: ignore[attr-defined]
+    with patch("ultron.actions.sys.platform", "win32"), patch(
+        "ultron.actions.subprocess.Popen", side_effect=win_error
+    ) as popen:
+        result = launch_builtin_app("task_manager")
+
+    assert result.ok is False
+    assert "requires elevation" in result.message
+    assert "will not bypass" in result.message
+    popen.assert_called_once_with(["taskmgr.exe"], shell=False)
+
+
 def test_sensitive_actions_require_confirmation(tmp_path: Path) -> None:
     exe = tmp_path / "tool.exe"
     exe.write_text("stub", encoding="utf-8")

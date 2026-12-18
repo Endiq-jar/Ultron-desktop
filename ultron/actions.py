@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import threading
@@ -103,6 +104,28 @@ def get_known_folder(name: str) -> Path:
     return mapping.get(key, home)
 
 
+def _find_edge_executable() -> str | None:
+    """Locate the installed Edge executable without invoking a shell or URI handler."""
+    from_path = shutil.which("msedge.exe")
+    if from_path:
+        return from_path
+    roots = (
+        os.environ.get("PROGRAMFILES(X86)"),
+        os.environ.get("PROGRAMFILES"),
+        os.environ.get("LOCALAPPDATA"),
+    )
+    seen: set[str] = set()
+    for root in roots:
+        if not root:
+            continue
+        candidate = Path(root) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+        key = str(candidate).casefold()
+        if key not in seen and candidate.is_file():
+            return str(candidate)
+        seen.add(key)
+    return None
+
+
 def launch_builtin_app(app_key: str) -> ActionResult:
     """Launch an allowlisted Windows utility safely (never invokes a shell)."""
     decision = evaluate_builtin_app(app_key)
@@ -122,15 +145,29 @@ def launch_builtin_app(app_key: str) -> ActionResult:
                 os.startfile("ms-settings:")  # type: ignore[attr-defined]
                 return ActionResult(ok=True, message="Opened Windows Settings.")
 
-            win_cmds: dict[str, list[str]] = {
-                "notepad": ["notepad.exe"],
-                "calculator": ["calc.exe"],
-                "paint": ["mspaint.exe"],
-                "explorer": ["explorer.exe"],
-                "task_manager": ["taskmgr.exe"],
-                "control_panel": ["control.exe"],
-            }
-            cmd = win_cmds[app_key]
+            if app_key == "edge":
+                edge_exe = _find_edge_executable()
+                if not edge_exe:
+                    return ActionResult(
+                        ok=False,
+                        message="Microsoft Edge is allowlisted but its executable was not found. Check that Edge is installed.",
+                    )
+                cmd = [edge_exe]
+            else:
+                win_cmds: dict[str, list[str]] = {
+                    "notepad": ["notepad.exe"],
+                    "calculator": ["calc.exe"],
+                    "paint": ["mspaint.exe"],
+                    "explorer": ["explorer.exe"],
+                    "task_manager": ["taskmgr.exe"],
+                    "control_panel": ["control.exe"],
+                }
+                cmd = win_cmds.get(app_key)
+                if cmd is None:
+                    return ActionResult(
+                        ok=False,
+                        message=f"'{app_key.replace('_', ' ').title()}' is allowlisted but has no Windows launcher configured.",
+                    )
             subprocess.Popen(cmd, shell=False)
             logger.info("Launched safe built-in utility: %s", app_key)
             return ActionResult(ok=True, message=f"Launched {app_key.replace('_', ' ').title()}.")
@@ -145,9 +182,18 @@ def launch_builtin_app(app_key: str) -> ActionResult:
         )
     except FileNotFoundError:
         return ActionResult(ok=False, message=f"Could not find system executable for '{app_key}'.")
-    except PermissionError:
-        return ActionResult(ok=False, message=f"Windows denied permission to launch '{app_key}'.")
     except OSError as exc:
+        if app_key == "task_manager" and getattr(exc, "winerror", None) == 740:
+            return ActionResult(
+                ok=False,
+                message=(
+                    "Windows requires elevation to launch Task Manager in this session. "
+                    "ULTRON will not bypass the Windows elevation prompt; launch Task Manager manually "
+                    "with the required privileges, then retry."
+                ),
+            )
+        if isinstance(exc, PermissionError):
+            return ActionResult(ok=False, message=f"Windows denied permission to launch '{app_key}'.")
         return ActionResult(ok=False, message=f"Failed to launch '{app_key}': {exc}")
 
 
