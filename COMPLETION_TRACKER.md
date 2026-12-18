@@ -74,6 +74,8 @@ This tracker records repository-backed work only. “Complete” means implement
 - `git -c core.whitespace=cr-at-eol diff --check`: passed.
 - Interactive Task Scheduler notification delivery, Tesseract OCR, and live Playwright browser rendering were not verified in this environment. Windows UI smoke tests were run in GitHub Actions; browser rendering remains blocked by the missing supported local browser binary.
 
+- Compound browser-task fix: `open Edge and search Turtle Launcher` now routes deterministically to an allowlisted Edge launch with a URL-encoded Google search, using argv (`shell=False`) and rejecting any non-Google/non-search URL. Chat now falls back to the typed command router when a provider omits action blocks or returns a generic refusal; existing safe-action preference/approval behavior remains in force. Added regression tests. Local `tests/test_actions.py`: **13 passed**; Ruff on changed code passed (pre-existing app-file lint findings ignored); compileall and `git diff --check` passed. Tk-dependent integration module could not be collected locally because Tkinter is absent.
+
 ## Known issues and next priorities
 
 1. Live Task Scheduler notification behavior still needs interactive verification on a Windows desktop; the automated Windows/Tk UI suite is now passing on x86 and x64.

@@ -8,6 +8,7 @@ AI-generated shell commands. Every recognized request maps to an explicit typed
 from __future__ import annotations
 
 import re
+import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -139,6 +140,28 @@ def parse_command(raw_text: str) -> CommandPlan:
             exact_command="ms-settings:startupapps",
             executor=lambda _confirmed: open_settings_page("startup"),
         )
+
+    # Compound browser tasks are resolved locally so an AI refusal or omitted
+    # action block cannot prevent this explicitly allowlisted, non-destructive task.
+    m_app_search = re.match(
+        r"^(?:please\s+)?(?:open|launch|start)\s+(?:microsoft\s+)?(edge|chrome)"
+        r"\s+(?:and|then)\s+search\s+(?:google\s+)?(?:for\s+)?(.+?)\s*[.!?]*$",
+        text,
+        re.IGNORECASE,
+    )
+    if m_app_search:
+        app_key = m_app_search.group(1).lower()
+        query = m_app_search.group(2).strip().strip("\"'").rstrip(" .!?")
+        if query:
+            search_url = "https://www.google.com/search?q=" + urllib.parse.quote_plus(query)
+            return CommandPlan(
+                raw_input=text,
+                intent="search_in_app",
+                permission=PermissionLevel.SAFE,
+                summary=f"Open {app_key.title()} and search Google for '{query}'.",
+                exact_command=f"{app_key}: {search_url}",
+                executor=lambda _confirmed, app=app_key, target=search_url: launch_builtin_app(app, url=target),
+            )
 
     # 2.9 Power Actions: Settings deep pages, volume, media, cleanup, video, web search, desktop tools
     m_settings = re.search(

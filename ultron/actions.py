@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import urllib.parse
 import webbrowser
 from dataclasses import dataclass
 from datetime import datetime
@@ -152,11 +153,27 @@ def _find_edge_executable() -> str | None:
     return _find_app_executable("edge")
 
 
-def launch_builtin_app(app_key: str) -> ActionResult:
-    """Launch an allowlisted Windows utility safely (never invokes a shell)."""
+def launch_builtin_app(app_key: str, *, url: str | None = None) -> ActionResult:
+    """Launch an allowlisted Windows utility safely (never invokes a shell).
+
+    ``url`` is intentionally limited to a Google search URL and supported browsers;
+    callers cannot turn this safe launcher into an arbitrary URL-opening shortcut.
+    """
     decision = evaluate_builtin_app(app_key)
     if decision.level == PermissionLevel.DENIED:
         raise ActionSecurityError(decision.reason)
+    if url is not None:
+        parsed = urllib.parse.urlparse(url)
+        if (
+            app_key not in {"edge", "chrome"}
+            or parsed.scheme != "https"
+            or parsed.netloc != "www.google.com"
+            or parsed.path != "/search"
+            or parsed.fragment
+            or not parsed.query.startswith("q=")
+            or len(parsed.query) <= 2
+        ):
+            raise ActionSecurityError("Only Google search URLs may be opened in Edge or Chrome by this safe launcher.")
 
     try:
         if app_key == "browser":
@@ -187,7 +204,7 @@ def launch_builtin_app(app_key: str) -> ActionResult:
                         ok=False,
                         message=f"{app_name} is allowlisted but was not found in PATH or standard install locations. Check that it is installed.",
                     )
-                cmd = [app_exe]
+                cmd = [app_exe, url] if url else [app_exe]
             else:
                 win_cmds: dict[str, list[str]] = {
                     "notepad": ["notepad.exe"],

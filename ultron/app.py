@@ -2222,6 +2222,31 @@ class UltronApp:
             msg.content,
             allow_consented_commands=bool(self.config_manager.config.allow_consented_commands),
         )
+        # Deterministic fallback for the supported compound browser task. Some
+        # providers answer with a generic refusal instead of emitting an action
+        # block; route the user's actual request through the same typed,
+        # allowlisted CommandPlan used by Command Center rather than trusting the
+        # model response or executing free-form text.
+        if not proposals:
+            conversation = self.history.get_conversation(conv_id)
+            user_request = next(
+                (item.content for item in reversed(conversation.messages[:-1]) if item.role == "user"),
+                "",
+            ) if conversation is not None else ""
+            plan = parse_command(user_request) if user_request else None
+            if plan is not None and plan.intent == "search_in_app" and plan.executor is not None:
+                proposals = [
+                    ActionProposal(
+                        action="search_in_app",
+                        title=plan.summary,
+                        permission=plan.permission,
+                        reason="Recognized locally as an allowlisted browser search; no shell command or arbitrary URL will be run.",
+                        preview=plan.exact_command,
+                        raw_params={"request": user_request},
+                        executor=plan.executor,
+                    )
+                ]
+                clean_md = f"Understood — {plan.summary}"
         dl_artifacts = detect_downloadable_artifacts(clean_md)
         if self._stream_text_widget is not None:
             if clean_md:

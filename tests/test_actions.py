@@ -148,6 +148,45 @@ def test_sensitive_actions_require_confirmation(tmp_path: Path) -> None:
     assert res_ok.message.strip() != ""
 
 
+def test_compound_edge_search_routes_to_safe_typed_action() -> None:
+    from unittest.mock import Mock
+
+    plan = parse_command("open Edge and search Turtle Launcher")
+    assert plan.intent == "search_in_app"
+    assert plan.permission == PermissionLevel.SAFE
+    assert "Turtle+Launcher" in plan.exact_command
+    with patch("ultron.command_router.launch_builtin_app", return_value=Mock(ok=True)) as launch:
+        result = plan.executor(False)
+    assert result.ok
+    launch.assert_called_once_with(
+        "edge", url="https://www.google.com/search?q=Turtle+Launcher"
+    )
+
+    # Similar task wording is recognized, but arbitrary executable/URL requests
+    # are not folded into the safe browser-search route.
+    assert parse_command("open Edge and search for Turtle Launcher").intent == "search_in_app"
+    assert parse_command("open Edge and run powershell").intent != "search_in_app"
+
+
+def test_compound_browser_launch_uses_argv_and_restricts_search_url() -> None:
+    with (
+        patch("ultron.actions.sys.platform", "win32"),
+        patch("ultron.actions._find_app_executable", return_value="C:/Program Files/Edge/msedge.exe"),
+        patch("ultron.actions.subprocess.Popen") as popen,
+    ):
+        result = launch_builtin_app("edge", url="https://www.google.com/search?q=Turtle+Launcher")
+    assert result.ok
+    popen.assert_called_once_with(
+        ["C:/Program Files/Edge/msedge.exe", "https://www.google.com/search?q=Turtle+Launcher"],
+        shell=False,
+    )
+
+    with pytest.raises(ActionSecurityError):
+        launch_builtin_app("edge", url="https://example.com/anything")
+    with pytest.raises(ActionSecurityError):
+        launch_builtin_app("notepad", url="https://www.google.com/search?q=test")
+
+
 def test_command_router_classifications() -> None:
     assert parse_command("Open Notepad").permission == PermissionLevel.SAFE
     assert parse_command("Show my PC status").permission == PermissionLevel.SAFE
