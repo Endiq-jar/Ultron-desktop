@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import queue
 import threading
 import time
 import tkinter as tk
@@ -22,6 +23,39 @@ def _has_display() -> bool:
     if os.name == "nt":
         return True
     return bool(os.environ.get("DISPLAY"))
+
+
+def test_chat_queue_pump_survives_ui_callback_failure() -> None:
+    app = UltronApp.__new__(UltronApp)
+    app._closing = False
+    app._chat_busy = True
+    app._chat_cancel = threading.Event()
+    app._ui_queue = queue.Queue()
+    app._ui_queue.put(("chat_done", ("conversation", None)))
+    app._ui_queue.put(("chat_chunk", "later event"))
+    app._stop_pulse = MagicMock()
+    app._btn_send = MagicMock()
+    app._btn_stop = MagicMock()
+    app._chat_status_lbl = MagicMock()
+    app._stream_text_widget = None
+    app._stream_meta_label = None
+    app._stream_notice_label = None
+    app._stream_proposals_host = None
+    app._stream_buffer = []
+    app._stream_first_chunk = True
+    app._stream_max_height = 1
+    app._dispatch_ui_event = MagicMock(side_effect=[RuntimeError("stale chat widget"), None])
+    app.root = MagicMock()
+
+    app._start_queue_pump()
+
+    assert app._dispatch_ui_event.call_count == 2
+    assert app._chat_busy is False
+    assert app._chat_cancel is None
+    app._btn_send.configure.assert_called_once_with(state=tk.NORMAL)
+    app._btn_stop.configure.assert_called_once_with(state=tk.DISABLED)
+    assert "Reopen this conversation" in app._chat_status_lbl.configure.call_args.kwargs["text"]
+    app.root.after.assert_called_once_with(40, app._start_queue_pump)
 
 
 @pytest.mark.skipif(not _has_display(), reason="No GUI display available (run under xvfb-run).")

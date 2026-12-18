@@ -395,6 +395,8 @@ class UltronBrain:
         api_key = self.config_manager.get_arena_api_key()
         if not api_key:
             raise ProviderNotConfiguredError("Arena.ai API key is not configured. Add it in Settings.", provider="arena")
+        if on_provider_notice is not None:
+            on_provider_notice("Contacting Arena.ai…")
         models = self.arena.get_cached_models()
         if not models:
             models = self.arena.list_models(api_key, timeout=min(20, cfg.request_timeout))
@@ -431,6 +433,8 @@ class UltronBrain:
                 "'Gemini API Key', and click 'Save Key' (or 'Save Settings').",
                 provider="gemini",
             )
+        if on_provider_notice is not None:
+            on_provider_notice("Contacting Gemini…")
 
         cached = []
         if hasattr(self.gemini, "get_cached_models"):
@@ -507,6 +511,8 @@ class UltronBrain:
             raise ProviderNotConfiguredError(
                 "Groq API key is not configured. Add it in Settings → Groq.", provider="groq"
             )
+        if on_provider_notice is not None:
+            on_provider_notice("Contacting Groq…")
         models = self.groq.get_cached_models()
         if not models:
             models = self.groq.list_models(api_key, timeout=min(20, cfg.request_timeout))
@@ -562,6 +568,8 @@ class UltronBrain:
                 "'OpenRouter API Key', and click 'Save Key'.",
                 provider="openrouter",
             )
+        if on_provider_notice is not None:
+            on_provider_notice("Contacting OpenRouter…")
 
         catalog = []
         if hasattr(self.openrouter, "get_cached_catalog"):

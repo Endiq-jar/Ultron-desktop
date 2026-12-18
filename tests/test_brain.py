@@ -144,7 +144,8 @@ def test_hybrid_falls_back_to_ollama_on_recoverable_error(tmp_path: Path) -> Non
     assert resp.provider_badge == BADGE_HYBRID_FALLBACK
     assert resp.fallback_used is True
     assert "Quota" in resp.fallback_reason
-    assert len(notices) == 1
+    assert any(notice.startswith("Contacting Gemini") for notice in notices)
+    assert any("Switching to local Ollama" in notice for notice in notices)
     gem.generate_chat.assert_called_once()
     oll.chat.assert_called_once()
 

@@ -563,14 +563,55 @@ class UltronApp:
     def _start_queue_pump(self) -> None:
         if self._closing:
             return
-        try:
-            for _ in range(40):
+        for _ in range(40):
+            try:
                 event, payload = self._ui_queue.get_nowait()
+            except queue.Empty:
+                break
+            try:
                 self._dispatch_ui_event(event, payload)
-        except queue.Empty:
-            pass
+            except Exception:
+                # One stale/destroyed widget must not kill the recurring queue pump;
+                # otherwise the worker can finish while the UI stays on "Thinking...".
+                logger.exception("Unhandled error while dispatching UI event '%s'.", event)
+                self._recover_ui_event_failure(event)
         if not self._closing:
-            self._queue_after_id = self.root.after(40, self._start_queue_pump)
+            try:
+                self._queue_after_id = self.root.after(40, self._start_queue_pump)
+            except tk.TclError:
+                logger.debug("UI event pump could not be rescheduled because Tk is closing.")
+
+    def _recover_ui_event_failure(self, event: str) -> None:
+        """Release chat controls if a terminal event could not update a stale UI widget."""
+        if event not in {"chat_done", "chat_error"}:
+            return
+        self._chat_busy = False
+        self._chat_cancel = None
+        try:
+            self._stop_pulse()
+        except tk.TclError:
+            pass
+        for attribute, state in (("_btn_send", tk.NORMAL), ("_btn_stop", tk.DISABLED)):
+            widget = getattr(self, attribute, None)
+            if widget is not None:
+                try:
+                    widget.configure(state=state)
+                except tk.TclError:
+                    pass
+        self._stream_text_widget = None
+        self._stream_meta_label = None
+        self._stream_notice_label = None
+        self._stream_proposals_host = None
+        self._stream_buffer = []
+        self._stream_first_chunk = True
+        self._stream_max_height = 1
+        try:
+            self._chat_status_lbl.configure(
+                text="Response received, but the chat view could not refresh. Reopen this conversation to view it.",
+                fg=COLORS["warn"],
+            )
+        except tk.TclError:
+            pass
 
     def _dispatch_ui_event(self, event: str, payload: Any) -> None:
         if self._closing:
@@ -1939,7 +1980,7 @@ class UltronApp:
         self._stream_max_height = 1
         txt_w, meta_w, notice_w, host_w = self._append_message_bubble(
             role="assistant",
-            content="Thinking...",
+            content="Connecting to AI provider…",
             provider_badge="",
         )
         self._stream_text_widget = txt_w
@@ -2042,9 +2083,28 @@ class UltronApp:
 
     def _on_chat_notice(self, note: str) -> None:
         if self._stream_notice_label is not None:
-            self._stream_notice_label.configure(text=note)
-            self._stream_notice_label.pack(fill=tk.X, pady=(0, 5))
-        self._chat_status_lbl.configure(text=note[:75], fg=COLORS["warn"])
+            try:
+                self._stream_notice_label.configure(text=note)
+                self._stream_notice_label.pack(fill=tk.X, pady=(0, 5))
+            except tk.TclError:
+                self._stream_notice_label = None
+        # Provider notices make a slow connection/failover visible in the chat itself;
+        # the first actual token replaces this status text through _on_chat_chunk.
+        widget = self._stream_text_widget
+        if widget is not None and not self._stream_buffer:
+            try:
+                if widget.winfo_exists():
+                    widget.configure(state=tk.NORMAL)
+                    widget.delete("1.0", tk.END)
+                    widget.insert("1.0", clean_display_text(note))
+                    widget.configure(state=tk.DISABLED)
+                    self._auto_size_text(widget)
+            except tk.TclError:
+                self._stream_text_widget = None
+        try:
+            self._chat_status_lbl.configure(text=note[:75], fg=COLORS["warn"])
+        except tk.TclError:
+            pass
 
     def _finish_chat_busy_state(self) -> None:
         self._chat_busy = False
