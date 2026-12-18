@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import base64
+import json
 import sys
 from types import ModuleType, SimpleNamespace
 
-from ultron.action_proposals import extract_proposals
+from ultron.action_proposals import MAX_PROPOSALS_PER_REPLY, extract_proposals
 from ultron.desktop_control import (
     capture_screen_attachment,
     click_screen,
+    press_key_in_window,
     type_into_window,
 )
 from ultron.pc_power import clipboard_read, read_screen_text, take_screenshot
@@ -100,6 +102,26 @@ def test_mouse_click_and_keyboard_typing_require_fresh_action_approval() -> None
     assert "approval" in type_into_window("Hello", "Notepad", confirmed=False).message.lower()
 
 
+def test_enter_and_tab_keys_are_individually_confirmation_gated() -> None:
+    for key in ("enter", "tab"):
+        _, proposals = extract_proposals(
+            f'```ultron-action\n{{"action":"press_key","window_title":"Notepad","key":"{key}"}}\n```'
+        )
+        assert len(proposals) == 1
+        assert proposals[0].permission == PermissionLevel.CONFIRMATION_REQUIRED
+        assert key.title() in proposals[0].preview
+        result = press_key_in_window(key, "Notepad", confirmed=False)
+        assert not result.ok
+        assert "approval" in result.message.lower()
+
+
+def test_many_clicks_fit_the_bounded_per_reply_proposal_budget() -> None:
+    actions = [{"action": "click_screen", "x": index, "y": index} for index in range(MAX_PROPOSALS_PER_REPLY)]
+    _, proposals = extract_proposals(f"```ultron-action\n{json.dumps(actions)}\n```")
+    assert len(proposals) == MAX_PROPOSALS_PER_REPLY == 30
+    assert all(item.permission == PermissionLevel.CONFIRMATION_REQUIRED for item in proposals)
+
+
 def test_click_and_type_reject_invalid_or_shell_targets() -> None:
     _, bad_coordinate = extract_proposals(
         '```ultron-action\n{"action":"click_screen","x":true,"y":1}\n```'
@@ -115,6 +137,16 @@ def test_click_and_type_reject_invalid_or_shell_targets() -> None:
         '```ultron-action\n{"action":"type_text","window_title":"Windows Terminal","text":"whoami"}\n```'
     )
     assert shell_target[0].permission == PermissionLevel.DENIED
+
+    _, terminal_enter = extract_proposals(
+        '```ultron-action\n{"action":"press_key","window_title":"Command Prompt","key":"enter"}\n```'
+    )
+    assert terminal_enter[0].permission == PermissionLevel.DENIED
+
+    _, invalid_key = extract_proposals(
+        '```ultron-action\n{"action":"press_key","window_title":"Notepad","key":"escape"}\n```'
+    )
+    assert invalid_key[0].permission == PermissionLevel.DENIED
 
     _, multiline = extract_proposals(
         '```ultron-action\n{"action":"type_text","window_title":"Notepad","text":"line 1\\nline 2"}\n```'

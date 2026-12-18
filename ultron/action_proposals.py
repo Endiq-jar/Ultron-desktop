@@ -53,7 +53,12 @@ from .consent_actions import (
     save_ai_file_artifact,
     write_any_text_file,
 )
-from .desktop_control import click_screen, type_into_window
+from .desktop_control import (
+    click_screen,
+    is_shell_window_title,
+    press_key_in_window,
+    type_into_window,
+)
 from .file_io import _validate_public_http_url, download_url_to_downloads
 from .pc_power import (
     analyze_cleanup,
@@ -119,7 +124,7 @@ _PARTIAL_PROPOSAL_START_RE = re.compile(
 _TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
 
 # Maximum actions allowed in one AI reply (prevents runaway loops)
-MAX_PROPOSALS_PER_REPLY = 12
+MAX_PROPOSALS_PER_REPLY = 30
 
 # Typed catalog actions validated directly by dedicated Python handlers
 # (exempt from blunt free-text keyword denial so words like "cleanup",
@@ -145,6 +150,7 @@ _TYPED_CATALOG_ACTIONS: frozenset[str] = frozenset({
     "take_screenshot",
     "click_screen",
     "type_text",
+    "press_key",
     "minimize_all",
     "lock_pc",
     "cancel_shutdown",
@@ -742,6 +748,37 @@ def _build_proposal(data: dict[str, Any], *, allow_consented_commands: bool = Tr
             executor=lambda confirmed, px=x, py=y: click_screen(px, py, confirmed=confirmed),
         )
 
+    if action == "press_key":
+        key = str(data.get("key", "")).strip().lower()
+        raw_title = data.get("window_title")
+        title = raw_title.strip() if isinstance(raw_title, str) else ""
+        if key not in {"enter", "tab"} or not title or len(title) > 160:
+            return ActionProposal(
+                action=action, title="Invalid key action", permission=PermissionLevel.DENIED,
+                reason="Specify exactly one Enter or Tab key and a visible target window title.",
+                preview="", raw_params=data, status="denied",
+            )
+        if is_shell_window_title(title):
+            return ActionProposal(
+                action=action, title="Blocked key target", permission=PermissionLevel.DENIED,
+                reason="ULTRON will not send keyboard input to a command shell or terminal.",
+                preview=title[:160], raw_params=data, status="denied",
+            )
+        return ActionProposal(
+            action=action,
+            title=f"Press {key.title()} in Window",
+            permission=PermissionLevel.CONFIRMATION_REQUIRED,
+            reason=(f"{ai_reason} — " if ai_reason else "")
+            + (
+                "Sends one Enter keystroke to the uniquely matched visible window after approval; Enter may submit a form or activate the focused control."
+                if key == "enter"
+                else "Sends one Tab keystroke to the uniquely matched visible window after approval; Tab changes the focused control."
+            ),
+            preview=f"Target window: {title}\nKey: {key.title()}",
+            raw_params=data,
+            executor=lambda confirmed, k=key, target=title: press_key_in_window(k, target, confirmed=confirmed),
+        )
+
     if action == "type_text":
         text = data.get("text")
         raw_title = data.get("window_title")
@@ -758,11 +795,7 @@ def _build_proposal(data: dict[str, Any], *, allow_consented_commands: bool = Tr
                 reason="Text exceeds the 2,000-character limit or contains control characters; Enter and Tab input are not supported.",
                 preview=title[:160], raw_params=data, status="denied",
             )
-        target_lower = title.casefold().strip()
-        if len(title) > 160 or target_lower in {"cmd", "pwsh", "powershell", "bash", "zsh", "wsl"} or any(
-            term in target_lower
-            for term in ("powershell", "command prompt", "cmd.exe", "git bash", "windows terminal", "terminal", "shell")
-        ):
+        if len(title) > 160 or is_shell_window_title(title):
             return ActionProposal(
                 action=action, title="Blocked typing target", permission=PermissionLevel.DENIED,
                 reason="ULTRON will not type into a command shell or terminal; use the reviewed command action instead.",

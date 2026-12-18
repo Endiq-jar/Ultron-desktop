@@ -1083,6 +1083,7 @@ class UltronApp:
             "Enable Screen Sharing",
             "While enabled, ULTRON captures one current desktop image each time you press Send. "
             "That image is attached to the message and may be sent to the selected cloud AI provider. "
+            "After a GUI action, press Send again (or use the follow-up button) to share the updated screen. "
             "It is not recorded continuously or saved by screen sharing, and this setting turns off when ULTRON closes.\n\n"
             "Enable screen sharing for this session?",
             parent=self.root,
@@ -1093,7 +1094,7 @@ class UltronApp:
         if self._btn_screen_share is not None:
             self._btn_screen_share.configure(text="Screen Share: ON · Stop")
         self._chat_status_lbl.configure(
-            text="Screen sharing ON — a fresh screen image is attached on each Send. Click Stop to pause.",
+            text="Screen sharing ON — a fresh image is attached on each Send. Send again after an action to refresh ULTRON's view.",
             fg=COLORS["warn"],
         )
 
@@ -1965,6 +1966,12 @@ class UltronApp:
                     previous_retry.destroy()
                 except tk.TclError:
                     pass
+            previous_continue = getattr(card, "_ultron_continue_button", None)
+            if previous_continue is not None:
+                try:
+                    previous_continue.destroy()
+                except tk.TclError:
+                    pass
             out = tk.Text(
                 card,
                 height=min(10, max(2, len(clean_msg.splitlines()))),
@@ -2006,9 +2013,36 @@ class UltronApp:
                 )
                 retry_btn.pack(anchor="w", pady=(7, 0))
                 card._ultron_retry_button = retry_btn  # type: ignore[attr-defined]
+            if ok and self._screen_share_active and prop.action in {"click_screen", "type_text", "press_key"}:
+                continue_btn = make_button(
+                    card,
+                    "Continue from Updated Screen",
+                    lambda p=prop, msg=clean_msg: self._continue_gui_task(p, msg),
+                    variant="primary",
+                    padx=12,
+                    pady=5,
+                )
+                continue_btn.pack(anchor="w", pady=(7, 0))
+                card._ultron_continue_button = continue_btn  # type: ignore[attr-defined]
             self._chat_scroll.scroll_to_bottom()
         except tk.TclError:
             pass
+
+    def _continue_gui_task(self, prop: ActionProposal, action_result: str) -> None:
+        """Let the user send a fresh shared-screen frame to continue a GUI task."""
+        if not self._screen_share_active or self._chat_busy:
+            return
+        preview = clean_display_text(prop.preview)[:400]
+        result = clean_display_text(action_result)[:400]
+        self._chat_input.delete("1.0", tk.END)
+        self._chat_input.insert(
+            "1.0",
+            "[ULTRON GUI continuation] Continue my previous desktop task. "
+            f"The last approved action was {prop.action}: {preview}. "
+            f"It reported: {result}. Inspect the current screen image attached to this message. "
+            "Do not repeat completed work. Propose only the next needed GUI action(s), or tell me if the task is complete.",
+        )
+        self._send_chat_message()
 
     def _retry_proposal_action(
         self,

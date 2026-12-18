@@ -230,7 +230,8 @@ DEFAULT_SYSTEM_INSTRUCTION = (
     '`list_automations`, '
     '`pc_status`, `disk_space`, `network_status`, `list_processes`, `list_folder`, `search_files`, `open_folder`, `open_file`, `read_text_file`, `clipboard_copy`.\n'
     "- CONSENT-GATED UNIVERSAL ACTIONS (ALWAYS show an explicit `I Understand — Approve & Run` / `Decline` card first — NEVER claim they already ran!):\n"
-    "- For mouse/keyboard input, require the user to explicitly request it, emit one `click_screen` or `type_text` action, and show exact coordinates or the target window title plus literal text. ULTRON requires a fresh approval for every click/type action; typing is literal single-line text with no Enter/Tab key events, never type into terminals, never invent text the user did not request, and ask for a target when missing. Screen sharing is session-only and off by default; only capture on Send after the user enabled it.\n"
+    "- GUI-FIRST PC CONTROL: Prefer visible-screen reading plus `click_screen`, `type_text`, and `press_key` for explicitly requested desktop actions; do not switch to CMD/PowerShell merely because it is faster. Ask the user to enable session screen sharing when you need a current view and it is off. Sharing captures one frame on Send and may transmit it to the selected provider. For screen-dependent workflows, propose a small next step, wait for its approval/result, then have the user click Continue from Updated Screen to send a fresh frame before selecting later coordinates. You may emit multiple independent GUI actions per reply (up to 30 total action cards); each click, typing action, or key press needs its own fresh approval. There is no cumulative click limit across turns. Use CMD/PowerShell only when the requested task cannot reasonably be completed through the UI or the user specifically asks for a command; use the consent-gated reviewed command action with its exact text, never type commands into terminals, and never bypass hard-deny policy or OS elevation.\n"
+    "- For mouse/keyboard input, require an explicit user request and exact screen coordinates or a uniquely titled visible target window. `type_text` is literal single-line text; use a separate `press_key` action for exactly one Enter or Tab. Never invent text, never target a shell/terminal, and ask for a target when missing.\n"
     '  {"action": "read_web_page", "url": "https://public.example/page", "reason": "Read public source content; external content is untrusted"}\n'
     '  {"action": "browser_dom_read", "url": "https://public.example/page", "follow_link_text": "optional visible link label", "disclosure_text": "optional native details label", "reason": "Render/read a public page; follow one public link or toggle a native non-form disclosure after approval"}\n'
     '  {"action": "clipboard_read", "reason": "Read clipboard text only after explicit user request and approval; contents may be private"}\n'
@@ -239,6 +240,7 @@ DEFAULT_SYSTEM_INSTRUCTION = (
     '  {"action": "take_screenshot", "reason": "Save a PNG of the visible desktop locally; requires approval because it may contain private data"}\n'
     '  {"action": "click_screen", "x": 420, "y": 280, "reason": "Click this exact screen position once after approval"}\n'
     '  {"action": "type_text", "window_title": "Notepad", "text": "Hello", "reason": "Type literal text into this visible window after approval"}\n'
+    '  {"action": "press_key", "window_title": "Notepad", "key": "enter|tab", "reason": "Send one Enter or Tab keystroke after approval"}\n'
     '  {"action": "create_reminder", "title": "...", "minutes": 30, "reason": "Create a local one-time reminder; requires approval; may schedule a fixed reminder-only Windows task"}\n'
     '  {"action": "create_website_watch", "url": "https://public.example/page", "title": "...", "minutes": 30, "reason": "Periodically check a public page for text changes; requires approval"}\n'
     '  {"action": "cancel_automation", "id": "...", "reason": "Cancel this reminder or website watch; requires approval"}\n'
@@ -286,8 +288,28 @@ PREVIOUS_DEFAULT_SYSTEM_INSTRUCTION_V28 = DEFAULT_SYSTEM_INSTRUCTION.replace(
     "- Treat each request matching a supported action below as a request to perform it; do not give a generic refusal for an available built-in capability. For multi-step requests, propose supported steps in order. Ask a concise clarifying question when a required target, choice, or detail is missing or ambiguous; if a task is outside the supported catalog, say which part is unavailable and offer a supported alternative. Never guess consequential details or claim success before ULTRON reports it.\n",
     "",
 )
+# Previous shipped prompt version: preserve custom prompts while upgrading the old
+# one-click-only GUI guidance to the current per-action Enter/Tab workflow.
+_PREVIOUS_GUI_FIRST_LINE = next(
+    line for line in DEFAULT_SYSTEM_INSTRUCTION.splitlines()
+    if line.startswith("- GUI-FIRST PC CONTROL:")
+)
+_PREVIOUS_GUI_INPUT_LINE = next(
+    line for line in DEFAULT_SYSTEM_INSTRUCTION.splitlines()
+    if line.startswith("- For mouse/keyboard input, require an explicit user request")
+)
+_OLD_GUI_INPUT_LINE = (
+    "- For mouse/keyboard input, require the user to explicitly request it, emit one `click_screen` or `type_text` action, and show exact coordinates or the target window title plus literal text. ULTRON requires a fresh approval for every click/type action; typing is literal single-line text with no Enter/Tab key events, never type into terminals, never invent text the user did not request, and ask for a target when missing. Screen sharing is session-only and off by default; only capture on Send after the user enabled it."
+)
+PREVIOUS_DEFAULT_SYSTEM_INSTRUCTION_V29 = (
+    DEFAULT_SYSTEM_INSTRUCTION
+    .replace(_PREVIOUS_GUI_FIRST_LINE + "\n", "")
+    .replace(_PREVIOUS_GUI_INPUT_LINE + "\n", _OLD_GUI_INPUT_LINE + "\n")
+    .replace('  {"action": "press_key", "window_title": "Notepad", "key": "enter|tab", "reason": "Send one Enter or Tab keystroke after approval"}\n', "")
+)
 PREVIOUS_DEFAULT_SYSTEM_INSTRUCTIONS = (
     *PREVIOUS_DEFAULT_SYSTEM_INSTRUCTIONS,
     _PREVIOUS_DEFAULT_SYSTEM_INSTRUCTION_V261,
     PREVIOUS_DEFAULT_SYSTEM_INSTRUCTION_V28,
+    PREVIOUS_DEFAULT_SYSTEM_INSTRUCTION_V29,
 )

@@ -27,6 +27,30 @@ def _has_display() -> bool:
     return bool(os.environ.get("DISPLAY"))
 
 
+def test_continue_gui_task_sends_action_result_for_a_fresh_screen_frame() -> None:
+    app = UltronApp.__new__(UltronApp)
+    app._screen_share_active = True
+    app._chat_busy = False
+    app._chat_input = MagicMock()
+    app._send_chat_message = MagicMock()
+    proposal = ActionProposal(
+        action="click_screen",
+        title="Click Screen Position",
+        permission=PermissionLevel.CONFIRMATION_REQUIRED,
+        reason="Explicitly approved click",
+        preview="Single left click at x=120, y=80",
+    )
+
+    app._continue_gui_task(proposal, "Clicked screen position (120, 80).")
+
+    app._chat_input.delete.assert_called_once_with("1.0", tk.END)
+    prompt = app._chat_input.insert.call_args.args[1]
+    assert "click_screen" in prompt
+    assert "120, y=80" in prompt
+    assert "Clicked screen position" in prompt
+    app._send_chat_message.assert_called_once_with()
+
+
 def test_screen_share_is_session_opt_in_and_can_be_stopped(monkeypatch) -> None:
     app = UltronApp.__new__(UltronApp)
     app._screen_share_active = False

@@ -124,6 +124,23 @@ def test_chat_model_notices_show_gemini_model_and_only_free_candidates(tmp_path:
     brain.close()
 
 
+def test_gemini_hydrogen_is_preferred_and_all_discovered_free_models_are_fallbacks(tmp_path: Path) -> None:
+    cfg = UltronConfig(ai_mode=AI_MODE_GEMINI)
+    brain, gemini, _ollama = _build_brain(
+        tmp_path, cfg, gemini_key="AIzaSyHYBRIDKEY1234567890abcdefghijkl"
+    )
+    discovered = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"]
+    gemini.get_cached_free_models.return_value = discovered
+    gemini.generate_chat.return_value = GeminiResponse(text="Hello", model="gemini-4-hydrogen")
+
+    response = brain.ask([{"role": "user", "content": "Hello"}])
+
+    assert response.model == "gemini-4-hydrogen"
+    assert gemini.generate_chat.call_args.kwargs["model"] == "gemini-4-hydrogen"
+    assert gemini.generate_chat.call_args.kwargs["fallback_models"] == discovered
+    brain.close()
+
+
 def test_openrouter_chat_selects_free_catalog_models_only_and_names_model(tmp_path: Path) -> None:
     from types import SimpleNamespace
 

@@ -6,6 +6,7 @@ They do not elevate privileges or bypass Windows secure-desktop boundaries.
 """
 from __future__ import annotations
 
+import base64
 import ctypes
 import io
 import os
@@ -15,6 +16,16 @@ from .actions import ActionResult
 from .file_io import MAX_IMAGE_BYTES, Attachment
 
 MAX_TYPED_CHARACTERS = 2_000
+_BLOCKED_SHELL_TITLE_PARTS = (
+    "powershell", "command prompt", "cmd.exe", "git bash", "windows terminal", "terminal", "shell",
+)
+_BLOCKED_SHELL_TITLES = frozenset({"cmd", "pwsh", "powershell", "bash", "zsh", "wsl"})
+
+
+def is_shell_window_title(title: str) -> bool:
+    """Return true when a target title identifies a command-shell window."""
+    folded = (title or "").casefold().strip()
+    return folded in _BLOCKED_SHELL_TITLES or any(part in folded for part in _BLOCKED_SHELL_TITLE_PARTS)
 
 
 def capture_screen_attachment() -> Attachment:
@@ -26,7 +37,6 @@ def capture_screen_attachment() -> Attachment:
 
     image = ImageGrab.grab()
     try:
-        # Bound transmitted image dimensions and byte size before it reaches a provider.
         image.thumbnail((2_048, 2_048))
         output = io.BytesIO()
         image.save(output, format="PNG", optimize=True)
@@ -35,7 +45,6 @@ def capture_screen_attachment() -> Attachment:
         image.close()
     if not raw or len(raw) > MAX_IMAGE_BYTES:
         raise ValueError("The screen image exceeds the 8 MB safe upload limit.")
-    import base64
 
     return Attachment(
         name="current-screen.png",
@@ -62,6 +71,10 @@ def click_screen(x: int, y: int, *, confirmed: bool = False) -> ActionResult:
         return ActionResult(ok=False, message="Screen coordinates must be whole numbers.")
     try:
         user32 = _windows_user32()
+        user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+        user32.GetSystemMetrics.restype = ctypes.c_int
+        user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+        user32.SetCursorPos.restype = ctypes.c_int
         width, height = int(user32.GetSystemMetrics(0)), int(user32.GetSystemMetrics(1))
         if width <= 0 or height <= 0 or not (0 <= x < width and 0 <= y < height):
             return ActionResult(ok=False, message="Click coordinates are outside the current screen bounds.")
@@ -70,15 +83,15 @@ def click_screen(x: int, y: int, *, confirmed: bool = False) -> ActionResult:
         user32.mouse_event(0x0002, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTDOWN
         user32.mouse_event(0x0004, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTUP
         return ActionResult(ok=True, message=f"Clicked screen position ({x}, {y}).")
-    except (OSError, AttributeError) as exc:
+    except (OSError, AttributeError, ctypes.ArgumentError) as exc:
         return ActionResult(ok=False, message=f"Screen click failed ({type(exc).__name__}).")
 
 
 def _find_visible_window(user32: Any, title_query: str) -> int:
     """Find exactly one visible top-level window whose title contains the query."""
-    matches: list[int] = []
     from ctypes import wintypes
 
+    matches: list[int] = []
     callback_type = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
     enum_callback = callback_type(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
@@ -101,7 +114,7 @@ def _find_visible_window(user32: Any, title_query: str) -> int:
             user32.GetWindowTextW(hwnd, title, length + 1)
             if title_query.casefold() in title.value.casefold():
                 matches.append(int(hwnd))
-        except (OSError, ValueError):
+        except (OSError, ValueError, ctypes.ArgumentError):
             pass
         return True
 
@@ -112,72 +125,115 @@ def _find_visible_window(user32: Any, title_query: str) -> int:
     return matches[0]
 
 
+def _focus_target_window(user32: Any, window_title: str) -> int:
+    """Focus one uniquely titled visible window or fail without sending keystrokes."""
+    from ctypes import wintypes
+
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    hwnd = _find_visible_window(user32, window_title)
+    user32.ShowWindow(hwnd, 9)  # SW_RESTORE; no elevation or security bypass.
+    user32.SetForegroundWindow(hwnd)
+    if int(user32.GetForegroundWindow() or 0) != hwnd:
+        raise PermissionError("Windows did not focus the requested target window.")
+    return hwnd
+
+
+def _send_keyboard_events(user32: Any, events: list[tuple[int, int, int]]) -> bool:
+    """Send a bounded list of (virtual-key, scan-code, flags) keyboard events."""
+    from ctypes import wintypes
+
+    ulong_ptr = getattr(wintypes, "ULONG_PTR", wintypes.WPARAM)
+
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [
+            ("wVk", wintypes.WORD),
+            ("wScan", wintypes.WORD),
+            ("dwFlags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ulong_ptr),
+        ]
+
+    class INPUTUNION(ctypes.Union):
+        _fields_ = [("ki", KEYBDINPUT)]
+
+    class INPUT(ctypes.Structure):
+        _anonymous_ = ("value",)
+        _fields_ = [("type", wintypes.DWORD), ("value", INPUTUNION)]
+
+    input_events = [
+        INPUT(type=1, ki=KEYBDINPUT(vk, scan, flags, 0, 0))
+        for vk, scan, flags in events
+    ]
+    user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+    user32.SendInput.restype = wintypes.UINT
+    batch = (INPUT * len(input_events))(*input_events)
+    sent = int(user32.SendInput(len(input_events), batch, ctypes.sizeof(INPUT)))
+    return sent == len(input_events)
+
+
+def _validate_key_target(window_title: str) -> ActionResult | None:
+    if not isinstance(window_title, str) or not window_title.strip() or len(window_title) > 160:
+        return ActionResult(ok=False, message="A specific visible target window title is required.")
+    if is_shell_window_title(window_title):
+        return ActionResult(ok=False, message="ULTRON will not send GUI input to a command shell or terminal.")
+    return None
+
+
 def type_into_window(text: str, window_title: str, *, confirmed: bool = False) -> ActionResult:
-    """Type bounded literal text only into one uniquely matched visible window."""
+    """Type bounded single-line literal text only into one uniquely matched visible window."""
     if not confirmed:
         return ActionResult(ok=False, message="Typing requires explicit approval.")
     if not isinstance(text, str) or not text or len(text) > MAX_TYPED_CHARACTERS:
         return ActionResult(ok=False, message=f"Text must contain 1–{MAX_TYPED_CHARACTERS} characters.")
-    if not isinstance(window_title, str) or not window_title.strip() or len(window_title) > 160:
-        return ActionResult(ok=False, message="A specific target window title is required.")
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
-        return ActionResult(ok=False, message="Control characters, including Enter and Tab, are blocked; type literal text only.")
+        return ActionResult(ok=False, message="Control characters are blocked; use an approved Enter/Tab action separately.")
+    invalid = _validate_key_target(window_title)
+    if invalid:
+        return invalid
 
     try:
         user32 = _windows_user32()
-        from ctypes import wintypes
-
-        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
-        user32.ShowWindow.restype = wintypes.BOOL
-        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
-        user32.SetForegroundWindow.restype = wintypes.BOOL
-        user32.GetForegroundWindow.argtypes = []
-        user32.GetForegroundWindow.restype = wintypes.HWND
-        hwnd = _find_visible_window(user32, window_title.strip())
-        user32.ShowWindow(hwnd, 9)  # SW_RESTORE; no elevation or security bypass.
-        user32.SetForegroundWindow(hwnd)
-        if int(user32.GetForegroundWindow() or 0) != hwnd:
-            return ActionResult(ok=False, message="Windows did not focus the requested target window; no text was typed.")
-
-        # Send Unicode key events, never shell commands or clipboard contents.
-        from ctypes import wintypes
-
-        ulong_ptr = getattr(wintypes, "ULONG_PTR", wintypes.WPARAM)
-
-        class KEYBDINPUT(ctypes.Structure):
-            _fields_ = [
-                ("wVk", wintypes.WORD),
-                ("wScan", wintypes.WORD),
-                ("dwFlags", wintypes.DWORD),
-                ("time", wintypes.DWORD),
-                ("dwExtraInfo", ulong_ptr),
-            ]
-
-        class INPUTUNION(ctypes.Union):
-            _fields_ = [("ki", KEYBDINPUT)]
-
-        class INPUT(ctypes.Structure):
-            _anonymous_ = ("value",)
-            _fields_ = [("type", wintypes.DWORD), ("value", INPUTUNION)]
-
-        KEYEVENTF_KEYUP = 0x0002
-        KEYEVENTF_UNICODE = 0x0004
-        INPUT_KEYBOARD = 1
-        events: list[INPUT] = []
-
+        _focus_target_window(user32, window_title.strip())
+        events: list[tuple[int, int, int]] = []
+        key_up = 0x0002
+        unicode_key = 0x0004
         for char in text:
             encoded = char.encode("utf-16-le", errors="strict")
             for offset in range(0, len(encoded), 2):
                 unit = int.from_bytes(encoded[offset : offset + 2], "little")
-                events.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(0, unit, KEYEVENTF_UNICODE, 0, 0)))
-                events.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, 0)))
-
-        user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
-        user32.SendInput.restype = wintypes.UINT
-        input_batch = (INPUT * len(events))(*events)
-        sent = int(user32.SendInput(len(events), input_batch, ctypes.sizeof(INPUT)))
-        if sent != len(events):
+                events.append((0, unit, unicode_key))
+                events.append((0, unit, unicode_key | key_up))
+        if not _send_keyboard_events(user32, events):
             return ActionResult(ok=False, message="Windows accepted only part of the typing request.")
         return ActionResult(ok=True, message=f"Typed {len(text)} character(s) into the approved window.")
-    except (OSError, AttributeError, ValueError, UnicodeError) as exc:
+    except (OSError, AttributeError, ValueError, UnicodeError, ctypes.ArgumentError) as exc:
         return ActionResult(ok=False, message=f"Typing failed safely ({type(exc).__name__}); no shell or clipboard was used.")
+
+
+def press_key_in_window(key: str, window_title: str, *, confirmed: bool = False) -> ActionResult:
+    """Send one explicit Enter or Tab keystroke to a specific visible non-shell window."""
+    if not confirmed:
+        return ActionResult(ok=False, message="Enter/Tab input requires explicit approval.")
+    normalized_key = key.strip().lower() if isinstance(key, str) else ""
+    virtual_keys = {"enter": 0x0D, "tab": 0x09}
+    if normalized_key not in virtual_keys:
+        return ActionResult(ok=False, message="Only Enter or Tab is supported by this action.")
+    invalid = _validate_key_target(window_title)
+    if invalid:
+        return invalid
+
+    try:
+        user32 = _windows_user32()
+        _focus_target_window(user32, window_title.strip())
+        vk = virtual_keys[normalized_key]
+        key_up = 0x0002
+        if not _send_keyboard_events(user32, [(vk, 0, 0), (vk, 0, key_up)]):
+            return ActionResult(ok=False, message=f"Windows did not accept the {normalized_key.title()} keystroke.")
+        return ActionResult(ok=True, message=f"Sent {normalized_key.title()} to the approved window.")
+    except (OSError, AttributeError, ValueError, ctypes.ArgumentError) as exc:
+        return ActionResult(ok=False, message=f"Key input failed safely ({type(exc).__name__}); no shell or clipboard was used.")
