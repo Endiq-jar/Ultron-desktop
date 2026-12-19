@@ -1,1 +1,0 @@
-"""ULTRON automated test suite."""
