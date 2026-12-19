@@ -1828,7 +1828,7 @@ class UltronApp:
                         font=FONTS["badge"],
                     ).pack(anchor="w", pady=(0, 4))
 
-            if prop.preview and not auto_run:
+            if prop.preview and (not auto_run or prop.action == "type_text"):
                 detail_box = tk.Text(
                     card,
                     height=min(6, max(1, len(prop.preview.splitlines()))),

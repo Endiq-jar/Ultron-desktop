@@ -233,7 +233,7 @@ def test_shared_screen_frame_is_in_memory_only(monkeypatch) -> None:
     assert base64.b64decode(frame.base64_data) == b"fake PNG image"
 
 
-def test_mouse_click_and_keyboard_typing_require_fresh_action_approval() -> None:
+def test_mouse_click_requires_approval_but_notepad_writing_can_run_live() -> None:
     _, click = extract_proposals(
         '```ultron-action\n{"action":"click_screen","x":125,"y":240}\n```'
     )
@@ -243,12 +243,81 @@ def test_mouse_click_and_keyboard_typing_require_fresh_action_approval() -> None
     assert "approval" in click_screen(125, 240, confirmed=False).message.lower()
 
     _, typing = extract_proposals(
-        '```ultron-action\n{"action":"type_text","window_title":"Notepad","text":"Hello"}\n```'
+        '```ultron-action\n{"action":"type_text","window_title":"Untitled - Notepad","text":"Hello"}\n```'
     )
     assert len(typing) == 1
-    assert typing[0].permission == PermissionLevel.CONFIRMATION_REQUIRED
+    assert typing[0].permission == PermissionLevel.SAFE
+    assert typing[0].title == "Write Text in Notepad"
+    assert "genuine Windows Notepad process" in typing[0].reason
     assert "Hello" in typing[0].preview
     assert "approval" in type_into_window("Hello", "Notepad", confirmed=False).message.lower()
+
+    _, other_editor = extract_proposals(
+        '```ultron-action\n{"action":"type_text","window_title":"Visual Studio Code","text":"Hello"}\n```'
+    )
+    assert len(other_editor) == 1
+    assert other_editor[0].permission == PermissionLevel.CONFIRMATION_REQUIRED
+
+
+def test_notepad_open_and_write_action_array_keeps_order_and_verified_target(monkeypatch) -> None:
+    from ultron import action_proposals
+
+    exact_text = "Write this exactly — résumé"
+    payload = json.dumps([
+        {"action": "open_app", "app": "notepad"},
+        {"action": "type_text", "window_title": "Notepad", "text": exact_text},
+    ], ensure_ascii=False)
+    _, proposals = extract_proposals(f"```ultron-action\n{payload}\n```")
+
+    assert [proposal.action for proposal in proposals] == ["open_app", "type_text"]
+    assert all(proposal.permission == PermissionLevel.SAFE for proposal in proposals)
+    assert proposals[1].title == "Write Text in Notepad"
+    assert exact_text in proposals[1].preview
+
+    calls = []
+    monkeypatch.setattr(
+        action_proposals,
+        "type_into_window",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or SimpleNamespace(ok=True, message="Paste sent."),
+    )
+    assert proposals[1].executor is not None
+    proposals[1].executor(True)
+    assert calls == [
+        ((exact_text, "Notepad"), {"confirmed": True, "notepad_only": True}),
+    ]
+
+
+def test_notepad_path_check_rejects_spoofed_binaries() -> None:
+    assert desktop_control._is_trusted_notepad_path(r"C:\\Windows\\System32\\notepad.exe", r"C:\\Windows")
+    assert desktop_control._is_trusted_notepad_path(
+        r"C:\\Program Files\\WindowsApps\\Microsoft.WindowsNotepad_11.0_x64\\Notepad\\Notepad.exe",
+        r"C:\\Windows",
+    )
+    assert not desktop_control._is_trusted_notepad_path(r"C:\\Users\\Public\\notepad.exe", r"C:\\Windows")
+    assert not desktop_control._is_trusted_notepad_path(
+        r"C:\\Users\\Public\\WindowsApps\\Microsoft.WindowsNotepad_fake\\Notepad\\notepad.exe",
+        r"C:\\Windows",
+    )
+
+
+def test_notepad_window_waits_for_launch_and_verifies_real_process(monkeypatch) -> None:
+    focus = MagicMock(side_effect=[ValueError("No visible window matches 'Notepad'."), 123])
+    monkeypatch.setattr(desktop_control, "_focus_target_window", focus)
+    monkeypatch.setattr(desktop_control.time, "sleep", lambda _seconds: None)
+    assert desktop_control._focus_notepad_window(SimpleNamespace(), "Notepad") == 123
+    assert focus.call_count == 2
+
+    user32 = SimpleNamespace(GetForegroundWindow=MagicMock(return_value=123))
+    monkeypatch.setattr(desktop_control, "_windows_user32", lambda: user32)
+    monkeypatch.setattr(desktop_control, "_focus_notepad_window", lambda _user32, _title: 123)
+    monkeypatch.setattr(desktop_control, "_is_trusted_notepad_process", lambda _user32, _hwnd: False)
+    clipboard = MagicMock(return_value=True)
+    monkeypatch.setattr(desktop_control, "_set_clipboard_unicode_text", clipboard)
+
+    result = type_into_window("Hello", "Notepad", confirmed=True, notepad_only=True)
+    assert not result.ok
+    assert "genuine Windows Notepad" in result.message
+    clipboard.assert_not_called()
 
 
 def test_type_text_pastes_literal_text_through_clipboard_after_approval(monkeypatch) -> None:

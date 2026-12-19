@@ -9,7 +9,9 @@ from __future__ import annotations
 import base64
 import ctypes
 import io
+import ntpath
 import os
+import time
 from typing import Any
 
 from .actions import ActionResult
@@ -120,8 +122,10 @@ def _find_visible_window(user32: Any, title_query: str) -> int:
 
     callback = enum_callback(visit)
     user32.EnumWindows(callback, 0)
-    if len(matches) != 1:
-        raise ValueError("Target window must match exactly one visible window title.")
+    if not matches:
+        raise ValueError(f"No visible window matches '{title_query}'.")
+    if len(matches) > 1:
+        raise ValueError(f"Target title '{title_query}' matches multiple visible windows.")
     return matches[0]
 
 
@@ -141,6 +145,96 @@ def _focus_target_window(user32: Any, window_title: str) -> int:
     if int(user32.GetForegroundWindow() or 0) != hwnd:
         raise PermissionError("Windows did not focus the requested target window.")
     return hwnd
+
+
+def is_notepad_window_title(title: str) -> bool:
+    """Recognize only standard Notepad-style visible titles for explicit user writes."""
+    folded = " ".join((title or "").casefold().split())
+    return folded == "notepad" or folded.endswith((" - notepad", " — notepad"))
+
+
+def _focus_notepad_window(user32: Any, window_title: str, *, timeout_s: float = 8.0) -> int:
+    """Wait briefly for Notepad to appear after an approved/explicit app launch."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            return _focus_target_window(user32, window_title)
+        except ValueError as exc:
+            if not str(exc).startswith("No visible window matches") or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.1)
+
+
+def _is_trusted_notepad_path(
+    image_path: str,
+    windows_dir: str | None = None,
+    program_files: str | None = None,
+) -> bool:
+    """Accept only the inbox Notepad binary or its package under WindowsApps."""
+    normalized_path = ntpath.normcase(ntpath.normpath(image_path))
+    windows_root = ntpath.normcase(ntpath.normpath(windows_dir or os.environ.get("WINDIR", r"C:\Windows")))
+    trusted_locations = {
+        ntpath.normcase(ntpath.join(windows_root, "System32", "notepad.exe")),
+        ntpath.normcase(ntpath.join(windows_root, "SysWOW64", "notepad.exe")),
+        ntpath.normcase(ntpath.join(windows_root, "notepad.exe")),
+    }
+    program_files_root = ntpath.normcase(ntpath.normpath(
+        program_files
+        or os.environ.get("ProgramFiles")
+        or ntpath.join(ntpath.dirname(windows_root), "Program Files")
+    ))
+    windows_apps_root = ntpath.normcase(ntpath.join(program_files_root, "WindowsApps"))
+    try:
+        in_windows_apps = ntpath.commonpath((normalized_path, windows_apps_root)) == windows_apps_root
+    except ValueError:
+        in_windows_apps = False
+    relative_path = ntpath.relpath(normalized_path, windows_apps_root) if in_windows_apps else ""
+    package_parts = relative_path.split(ntpath.sep)
+    is_store_notepad = (
+        ntpath.basename(normalized_path) == "notepad.exe"
+        and len(package_parts) > 1
+        and package_parts[0].startswith("microsoft.windowsnotepad_")
+    )
+    return normalized_path in trusted_locations or is_store_notepad
+
+
+def _is_trusted_notepad_process(user32: Any, hwnd: int) -> bool:
+    """Verify a window belongs to Windows Notepad, not an app spoofing its title."""
+    from ctypes import wintypes
+
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    process_id = wintypes.DWORD()
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    if not user32.GetWindowThreadProcessId(hwnd, ctypes.byref(process_id)) or not process_id.value:
+        return False
+
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    process_handle = kernel32.OpenProcess(0x1000, False, process_id.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not process_handle:
+        return False
+    try:
+        image_path = ctypes.create_unicode_buffer(32_768)
+        path_length = wintypes.DWORD(len(image_path))
+        if not kernel32.QueryFullProcessImageNameW(
+            process_handle, 0, image_path, ctypes.byref(path_length),
+        ):
+            return False
+    finally:
+        kernel32.CloseHandle(process_handle)
+
+    return _is_trusted_notepad_path(image_path.value)
 
 
 def _send_keyboard_events(user32: Any, events: list[tuple[int, int, int]]) -> bool:
@@ -244,7 +338,13 @@ def _set_clipboard_unicode_text(text: str, owner_hwnd: int) -> bool:
             kernel32.GlobalFree(handle)
 
 
-def type_into_window(text: str, window_title: str, *, confirmed: bool = False) -> ActionResult:
+def type_into_window(
+    text: str,
+    window_title: str,
+    *,
+    confirmed: bool = False,
+    notepad_only: bool = False,
+) -> ActionResult:
     """Paste bounded single-line literal text into one uniquely matched visible window."""
     if not confirmed:
         return ActionResult(ok=False, message="Typing requires explicit approval.")
@@ -258,7 +358,14 @@ def type_into_window(text: str, window_title: str, *, confirmed: bool = False) -
 
     try:
         user32 = _windows_user32()
-        hwnd = _focus_target_window(user32, window_title.strip())
+        title = window_title.strip()
+        hwnd = (
+            _focus_notepad_window(user32, title)
+            if notepad_only
+            else _focus_target_window(user32, title)
+        )
+        if notepad_only and not _is_trusted_notepad_process(user32, hwnd):
+            return ActionResult(ok=False, message="Automatic writing is limited to the genuine Windows Notepad process; no text was pasted.")
         if not _set_clipboard_unicode_text(text, hwnd):
             return ActionResult(ok=False, message="Could not place the requested text on the Windows clipboard; nothing was pasted.")
         if int(user32.GetForegroundWindow() or 0) != hwnd:
@@ -290,7 +397,9 @@ def type_into_window(text: str, window_title: str, *, confirmed: bool = False) -
                 "Windows accepted the paste shortcut; the target app's contents were not read back."
             ),
         )
-    except (OSError, AttributeError, ValueError, UnicodeError, ctypes.ArgumentError) as exc:
+    except ValueError as exc:
+        return ActionResult(ok=False, message=f"Typing failed safely: {exc}. No text was pasted.")
+    except (OSError, AttributeError, ctypes.ArgumentError) as exc:
         return ActionResult(
             ok=False,
             message=f"Typing failed safely ({type(exc).__name__}); no shell command was run, and clipboard contents may have changed.",

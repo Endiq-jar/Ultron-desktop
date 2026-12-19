@@ -55,6 +55,7 @@ from .consent_actions import (
 )
 from .desktop_control import (
     click_screen,
+    is_notepad_window_title,
     is_shell_window_title,
     press_key_in_window,
     type_into_window,
@@ -824,15 +825,31 @@ def _build_proposal(data: dict[str, Any], *, allow_consented_commands: bool = Tr
                 action=action, title="Blocked text content", permission=PermissionLevel.DENIED,
                 reason=denied.reason, preview=title[:160], raw_params=data, status="denied",
             )
+        notepad_only = is_notepad_window_title(title)
+        permission = PermissionLevel.SAFE if notepad_only else PermissionLevel.CONFIRMATION_REQUIRED
+        if notepad_only:
+            reason = (f"{ai_reason} — " if ai_reason else "") + (
+                "For Notepad-only writing, ULTRON waits briefly for a visible window and "
+                "verifies it is the genuine Windows Notepad process before pasting. This SAFE "
+                "action runs automatically when Require Permission Always is off; it replaces "
+                "the clipboard with the exact text shown below."
+            )
+        else:
+            reason = (f"{ai_reason} — " if ai_reason else "") + (
+                "ULTRON will focus exactly one visible window matching this title, place the exact "
+                "text on your Windows clipboard, and send Ctrl+V after your approval. This replaces "
+                "the current clipboard contents. Shell windows are blocked."
+            )
         return ActionProposal(
             action=action,
-            title="Type Text into Window",
-            permission=PermissionLevel.CONFIRMATION_REQUIRED,
-            reason=(f"{ai_reason} — " if ai_reason else "")
-            + "ULTRON will focus exactly one visible window matching this title, place the exact text on your Windows clipboard, and send Ctrl+V. This replaces the current clipboard contents. Shell windows are blocked.",
+            title="Write Text in Notepad" if notepad_only else "Type Text into Window",
+            permission=permission,
+            reason=reason,
             preview=f"Target window: {title}\n\nExact text to paste:\n{text}",
             raw_params=data,
-            executor=lambda confirmed, value=text, target=title: type_into_window(value, target, confirmed=confirmed),
+            executor=lambda confirmed, value=text, target=title, only=notepad_only: type_into_window(
+                value, target, confirmed=confirmed, notepad_only=only,
+            ),
         )
 
     if action == "read_screen_text":
