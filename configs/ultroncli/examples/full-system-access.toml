@@ -1,0 +1,19 @@
+# Example: full system access - for trusted power users.
+# WARNING: relaxes the safety guard. Read it before using it.
+
+provider = "groq"
+
+[agent]
+max_iterations = 40
+system_prompt = """
+Full-access mode: you may run broader shell commands and install software.
+Still explain destructive actions to the user before running them.
+"""
+
+[learning]
+enabled = true
+
+[safety]
+allow_dangerous_commands = true   # allows even the guarded patterns
+allow_system_writes = true        # allows writes to /etc, C:\Windows
+auto_confirm_installs = true      # installs without asking

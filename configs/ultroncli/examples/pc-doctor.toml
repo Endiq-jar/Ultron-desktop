@@ -1,0 +1,19 @@
+# Example: PC doctor profile - diagnostics, cleanup, installs.
+
+provider = "groq"
+
+[agent]
+max_iterations = 30
+system_prompt = """
+PC doctor mode: start every repair request with system_diagnose, show the
+user the issues in plain language, propose fixes (system_clean dry-run,
+system_optimize dry-run, software_install), and only apply changes after
+the user says yes. Always report what changed.
+"""
+
+[learning]
+enabled = true
+reflect = true
+
+[safety]
+auto_confirm_installs = false   # still ask before installing

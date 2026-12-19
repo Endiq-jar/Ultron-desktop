@@ -1,0 +1,8 @@
+# UltronCLI core runs on the Python standard library only (>= 3.10).
+# Nothing here is required for chat, skills, learning, builds, slides,
+# system fixes, installs, code, file analysis or research.
+#
+# Optional extras - install only what you need:
+playwright>=1.40      # browser automation: navigate, click, fill forms, screenshots
+pypdf>=4.0            # PDF document reading
+pyinstaller>=6.0      # building Windows executables (x64 / x86 / x32)

@@ -1,0 +1,17 @@
+# Example: deep research profile - web-first, more iterations,
+# research reports saved under UData/research/.
+
+provider = "gemini"
+
+[agent]
+max_iterations = 35
+max_tokens = 8192
+system_prompt = """
+Research mode: for every question, use web_search + web_read on at least
+3 independent sources before answering. End with a markdown report saved
+via write_file to UData/research/<topic>.md with source URLs.
+"""
+
+[learning]
+enabled = true
+reflect = true

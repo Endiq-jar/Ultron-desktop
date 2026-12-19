@@ -1,0 +1,199 @@
+# ⚙️ UltronCLI
+
+**The AI that really does things — living on your computer.**
+
+Tell it what you need in plain language, and it does it: installs things,
+fixes problems, reads files, builds websites, browses the web, generates
+presentations, writes and debugs code — all by itself, with a built-in
+learning loop that makes it smarter every time you use it.
+
+```
+you:  "fix and speed up my PC"
+ultron: [runs system_diagnose] → 2.1 GB junk found in temp caches.
+        Clean it?  → yes → [runs system_clean] → Freed 2.1 GB. Done.
+```
+
+Built with inspiration from
+[OpenJarvis](https://github.com/open-jarvis/OpenJarvis) (config-driven
+personal AI),
+[openclaw](https://github.com/openclaw/openclaw) ("the AI that really does
+things"), and
+[hermes-agent](https://github.com/NousResearch/hermes-agent)
+("the agent that grows with you").
+
+---
+
+## Features
+
+| | Feature | What it does |
+|---|---------|--------------|
+| 🧠 | **Self-learning** | Built-in learning loop: creates skills from experience, improves them during use, nudges itself to persist knowledge. Every file stored in `UData/`, sorted into folders. |
+| 🌐 | **Build websites & apps** | **TaskBolt**: describe the idea, it plans the files, writes the code, finalizes and serves a running site in minutes — not months. |
+| 🧹 | **Delete your digital footprint** | Scans data brokers & people-search sites for your data, builds a removal plan with pre-filled opt-out templates, tracks status. |
+| 🖱️ | **Browse & fill forms** | Controls a real browser (Playwright): navigate, click, fill forms, take screenshots, automate repetitive web tasks. |
+| 📊 | **Create presentations** | Tell the topic → structured, designed slides as a real `.pptx` **and** an HTML deck (arrow keys, print to PDF). |
+| 🔧 | **Fix & optimize your PC** | Deep system checks (CPU/RAM/disks/processes/junk), dry-run cleanup, performance optimizations, startup audit. |
+| 📦 | **Install any software** | Finds and installs via winget / choco / scoop / apt / dnf / pacman / brew — with logs in `UData/installs/`. |
+| 💻 | **Write & debug code** | Generates code in any language, runs it, trims tracebacks, fixes and re-runs — projects land in `UData/code/`. |
+| 📄 | **Read & analyze files** | Contracts, spreadsheets, reports, PDFs, DOCX, images — extracts what matters and answers questions. |
+| 🔍 | **Search & research** | Web search (DuckDuckGo → Wikipedia fallback), reads pages, writes sourced reports to `UData/research/`. |
+| 🗣️ | **Normal chat UI** | Plain, dark, fast chat UI built with vanilla HTML/CSS/JS — no frameworks, runs on a potato PC. |
+| 🔑 | **Your keys, your machine** | Gemini, Groq, OpenRouter and Arena AI — paste your keys in the app; they never leave `UData/config.json`. |
+| 🏗️ | **Windows autobuild** | GitHub Actions builds all three targets: **x64, x86, x32** — single-file exes + portable zip. |
+
+---
+
+## Quick start
+
+```bash
+git clone https://github.com/Endiq-jar/Ultron-desktop.git
+cd Ultron-desktop
+
+# no dependencies needed (Python 3.10+, stdlib only)
+python -m ultroncli            # starts the chat UI at http://0.0.0.0:8787
+```
+
+Open the UI → **⚙ Settings** → pick a provider → paste your API key →
+**Save** → start talking.
+
+Optional extras:
+
+```bash
+pip install "ultroncli[browser]"   # real browser automation
+playwright install chromium
+pip install "ultroncli[pdf]"       # PDF reading
+pip install "ultroncli[build]"     # local Windows builds
+```
+
+### CLI
+
+```bash
+ultroncli                       # chat UI
+ultroncli run "build me a landing page for a bakery"   # headless task
+ultroncli doctor --clean        # diagnose + clean junk
+ultroncli skills list           # what it has learned
+ultroncli config list           # settings (keys masked)
+ultroncli status                # environment overview
+ultroncli build --arch all      # Windows: x64 + x86 + x32
+```
+
+### Providers
+
+| Provider | Endpoint | Default model | Get a key |
+|----------|----------|---------------|-----------|
+| Google Gemini | `generativelanguage.googleapis.com/.../openai` | `gemini-2.5-flash` | [aistudio.google.com](https://aistudio.google.com/apikey) |
+| Groq | `api.groq.com/openai/v1` | `llama-3.3-70b-versatile` | [console.groq.com](https://console.groq.com/keys) |
+| OpenRouter | `openrouter.ai/api/v1` | `openrouter/auto` | [openrouter.ai](https://openrouter.ai/keys) |
+| Arena AI | `api.arena.ai/v1` | `arena-auto` | [platform.arena.ai](https://platform.arena.ai) |
+
+All four are OpenAI-compatible (streaming + tool calls), so you can switch
+any time — or set keys as env vars (`.env.example`).
+
+---
+
+## UData — everything lives here
+
+All files UltronCLI creates are stored in **`UData/`** inside the repo,
+sorted into purpose-built folders:
+
+```
+UData/
+├── config.json        ← settings + API keys (local only, UI gets masks)
+├── skills/            ← learned skills (markdown + frontmatter)
+├── memory/            ← persisted facts (facts.jsonl, notes.md)
+├── chats/             ← chat history (JSON per conversation)
+├── builds/            ← TaskBolt websites & apps
+├── browser/           ← screenshots & page snapshots
+├── presentations/     ← .pptx + .html decks
+├── system/            ← diagnostics & optimization reports
+├── installs/          ← software install logs
+├── code/              ← generated & debugged projects
+├── research/          ← research reports
+├── footprint/         ← digital footprint scans & removal tracker
+├── inbox/             ← files you drop in to read
+├── logs/              ← agent / shell / learning logs
+└── cache/             ← scratch (delete any time)
+```
+
+Runtime content is git-ignored; only the structure README is committed.
+Back up the folder to keep your skills and memory; delete `cache/` freely.
+
+---
+
+## Self-learning loop
+
+1. **Nudge** — mid-run, if it has done work without persisting anything,
+   a reminder message tells it to save a skill or fact.
+2. **Reflect** — after a task, the learner asks the model for a JSON
+   extract: reusable skills + durable facts (max 2 + 3, quality first).
+3. **Persist** — skills become `UData/skills/*.md`; similar skills are
+   *improved* (version bump, merged triggers/steps) instead of duplicated;
+   facts go to `UData/memory/facts.jsonl`.
+4. **Feed back** — next run's system prompt includes the skill index and
+   the newest facts, so it starts every task knowing what it already knows.
+
+Details: [`docs/learning.md`](docs/learning.md) ·
+[`docs/skills.md`](docs/skills.md) ·
+[`docs/architecture.md`](docs/architecture.md)
+
+---
+
+## Windows autobuild (x64 · x86 · x32)
+
+CI workflow: [`.github/workflows/windows-build.yml`](.github/workflows/windows-build.yml)
+
+| Target | Python | Output |
+|--------|--------|--------|
+| **x64** | 64-bit | `UltronCLI-x64.exe` (single file) |
+| **x86** | 32-bit | `UltronCLI-x86.exe` (single file) |
+| **x32** | 32-bit | `UltronCLI-x32-portable.zip` (folder build + `.bat`, no unpack delay) |
+
+Runs on every push touching the app, and on tags `v*` — which also creates
+a GitHub Release with all three artifacts attached. Manually: **Actions →
+Windows Build → Run workflow** (choose `all` / `x64` / `x86` / `x32`).
+
+Locally: `ultroncli build --arch all` (needs `pip install pyinstaller`
+and the matching Python architecture).
+
+---
+
+## Configuration (OpenJarvis-style TOML)
+
+Repo defaults: [`configs/ultroncli/config.toml`](configs/ultroncli/config.toml)
+with profiles in [`configs/ultroncli/examples/`](configs/ultroncli/examples/)
+(`chat-simple`, `code-assistant`, `deep-research`, `full-system-access`,
+`website-builder`, `pc-doctor`) and personas in
+[`configs/ultroncli/prompts/personas/`](configs/ultroncli/prompts/personas/).
+
+Precedence: **defaults < TOML < `UData/config.json` (UI) < env vars**.
+
+Safety switches (`safety.*`): dangerous-command guard, system-write
+protection, install confirmation — all on by default.
+
+---
+
+## Development
+
+```bash
+python -m unittest discover -s tests -v   # 22 offline tests, no network
+python -m ultroncli --port 8787           # dev server
+ULTRON_MOCK=1 python -m ultroncli run "test task"   # offline agent loop
+```
+
+Project layout:
+
+```
+ultroncli/
+├── cli.py               # chat / run / doctor / skills / config / build
+├── config.py            # UData layout + config precedence
+├── core/                # agent loop, providers, tools, prompts
+├── skills/              # skill store + reflection learner
+├── memory.py            # durable facts
+├── modules/             # builder, browser, slides, system_fix,
+│                        # installer, coder, reader, research, footprint
+└── server/              # stdlib HTTP + SSE API, static chat UI
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE).

@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ultroncli"
+version = "0.1.0"
+description = "UltronCLI - the AI assistant that lives on your computer and really does things."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "UltronCLI contributors" }]
+keywords = ["ai", "agent", "assistant", "automation", "cli"]
+dependencies = []  # core is stdlib-only: potato-PC friendly
+
+[project.optional-dependencies]
+browser = ["playwright>=1.40"]     # real browser automation (navigate, fill, screenshot)
+pdf = ["pypdf>=4.0"]               # PDF reading / analysis
+build = ["pyinstaller>=6.0"]       # Windows exe builds (x64 / x86 / x32)
+all = ["playwright>=1.40", "pypdf>=4.0", "pyinstaller>=6.0"]
+
+[project.scripts]
+ultroncli = "ultroncli.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["ultroncli*"]
+
+[tool.setuptools.package-data]
+"ultroncli.server" = ["static/*"]

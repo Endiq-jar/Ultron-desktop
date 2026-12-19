@@ -1,0 +1,32 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# --- Secrets / env ---
+.env
+*.key
+
+# --- UData: runtime storage lives here (see UData/README.md) ---
+# Everything UltronCLI produces at runtime stays out of git,
+# except the structure documentation.
+UData/*
+!UData/README.md
+!UData/.gitkeep
+
+# --- PyInstaller / build output ---
+*.exe
+*.spec.bak
+
+# --- Editors / OS ---
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

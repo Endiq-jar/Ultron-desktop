@@ -1,0 +1,22 @@
+# Example: TaskBolt website-builder profile - build & deploy focus.
+
+provider = "openrouter"
+
+[agent]
+max_iterations = 45
+max_tokens = 8192
+system_prompt = """
+TaskBolt mode: when asked for a site/app, always:
+1. taskbolt_build(idea)
+2. write_file every planned file (complete, polished code)
+3. taskbolt_finalize(dir)
+4. taskbolt_serve(dir) and give the user the link
+Finish by listing what was built and how to deploy it (see DEPLOY.md).
+"""
+
+[features]
+taskbolt_default_kind = "website"
+
+[learning]
+enabled = true
+reflect = true

@@ -1,0 +1,19 @@
+# Example: simple everyday chat - one provider, learning on, safety default.
+# Use with: cp this file over UData/config.json (after merging your keys)
+# or just set the same values in the app UI (Settings).
+
+provider = "groq"
+
+[agent]
+persona = "ultron"
+max_iterations = 12
+
+[learning]
+enabled = true
+reflect = true
+nudge = true
+
+[safety]
+allow_dangerous_commands = false
+allow_system_writes = false
+auto_confirm_installs = false

@@ -1,0 +1,21 @@
+# Example: code assistant profile - higher loop budget, coding provider.
+
+provider = "arena"           # arena-auto is tuned for coding tasks
+
+[agent]
+max_iterations = 40
+max_tokens = 8192
+system_prompt = """
+You are in code-assistant mode. Always:
+- write runnable code first, then explain;
+- run code_run to verify before claiming success;
+- leave projects in UData/code/<project>/ with a README.
+"""
+
+[learning]
+enabled = true
+reflect = true
+
+[safety]
+allow_dangerous_commands = false
+auto_confirm_installs = true   # dev tooling installs are expected

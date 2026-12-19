@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UltronCLI</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>&#9881;</text></svg>">
+</head>
+<body>
+<div id="app">
+
+  <!-- ======================= SIDEBAR ======================= -->
+  <aside id="sidebar">
+    <div class="side-head">
+      <div class="brand"><span class="logo">&#9881;</span> UltronCLI</div>
+      <button id="btn-collapse" title="Collapse sidebar">&#171;</button>
+    </div>
+    <button id="btn-new" class="new-chat">+ New chat</button>
+    <div id="chat-list" class="chat-list"></div>
+    <div class="side-foot">
+      <button id="btn-skills">&#129517; Skills <span id="skill-count"></span></button>
+      <button id="btn-settings">&#9881; Settings</button>
+      <div id="status-line">loading&hellip;</div>
+    </div>
+  </aside>
+
+  <!-- ======================= CHAT ======================= -->
+  <main id="main">
+    <header id="topbar">
+      <button id="btn-open-side" title="Menu">&#9776;</button>
+      <div id="chat-title">New chat</div>
+      <button id="btn-stop" class="stop hidden">■ Stop</button>
+    </header>
+
+    <div id="messages">
+      <div id="welcome">
+        <h1>UltronCLI</h1>
+        <p>The AI that really does things. Tell me what you need in plain language:</p>
+        <div class="chips">
+          <button class="chip">Build me a landing page for my bakery</button>
+          <button class="chip">Fix and speed up my PC</button>
+          <button class="chip">Install VS Code for me</button>
+          <button class="chip">Make slides about climate change</button>
+          <button class="chip">Scan my digital footprint and remove me from data brokers</button>
+          <button class="chip">Read this contract and summarize the risks</button>
+          <button class="chip">Write and debug a Python script</button>
+          <button class="chip">Research the best budget laptops</button>
+        </div>
+      </div>
+    </div>
+
+    <footer id="composer">
+      <div id="attach-bar" class="hidden"></div>
+      <div class="input-row">
+        <button id="btn-attach" title="Attach a file">&#128206;</button>
+        <textarea id="input" rows="1" placeholder="Tell UltronCLI what you need&hellip;"></textarea>
+        <button id="btn-send" title="Send">&#10148;</button>
+      </div>
+      <div class="hint">Enter to send &middot; Shift+Enter for newline &middot; files land in UData/inbox/</div>
+    </footer>
+  </main>
+</div>
+
+<!-- ======================= SETTINGS MODAL ======================= -->
+<div id="modal-settings" class="modal hidden">
+  <div class="modal-box">
+    <div class="modal-head"><h2>Settings</h2><button class="x" data-close>&times;</button></div>
+    <div class="modal-body">
+      <h3>Provider</h3>
+      <div id="provider-cards" class="provider-cards"></div>
+
+      <div id="provider-form">
+        <label>API key <span class="muted">(stored only in UData/config.json)</span>
+          <input type="password" id="set-key" placeholder="paste key&hellip;" autocomplete="off">
+        </label>
+        <label>Model
+          <input type="text" id="set-model" placeholder="model id">
+        </label>
+        <label>Base URL <span class="muted">(advanced)</span>
+          <input type="text" id="set-base" placeholder="https://...">
+        </label>
+        <div class="row">
+          <button id="btn-test" class="ghost">Test connection</button>
+          <span id="test-result" class="muted"></span>
+        </div>
+      </div>
+
+      <h3>Behaviour</h3>
+      <label class="check"><input type="checkbox" id="set-learn"> Self-learning loop
+        <span class="muted">(create skills from experience, persist knowledge)</span></label>
+      <label class="check"><input type="checkbox" id="set-reflect"> Reflect after tasks
+        <span class="muted">(extract reusable skills &amp; facts)</span></label>
+      <label class="check"><input type="checkbox" id="set-nudge"> Nudge to persist knowledge</label>
+      <label class="check"><input type="checkbox" id="set-auto-install"> Auto-confirm software installs
+        <span class="muted">(headless runs only)</span></label>
+
+      <div class="row right">
+        <button id="btn-save" class="primary">Save settings</button>
+      </div>
+      <div id="save-result" class="muted"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ======================= SKILLS MODAL ======================= -->
+<div id="modal-skills" class="modal hidden">
+  <div class="modal-box">
+    <div class="modal-head"><h2>Learned skills</h2><button class="x" data-close>&times;</button></div>
+    <div class="modal-body"><div id="skills-list"></div></div>
+  </div>
+</div>
+
+<input type="file" id="file-input" class="hidden" multiple>
+<script src="app.js"></script>
+</body>
+</html>
