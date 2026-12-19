@@ -8,6 +8,7 @@ import threading
 import time
 import tkinter as tk
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -195,6 +196,104 @@ def test_failed_action_retry_requires_fresh_approval() -> None:
     app._launch_proposal_worker.assert_called_once_with(
         proposal, status, badge, card, auto_executed=False
     )
+
+
+def test_action_failure_is_sent_to_ai_but_does_not_authorize_retry() -> None:
+    app = UltronApp.__new__(UltronApp)
+    app._chat_busy = False
+    app._closing = False
+    app.active_conv_id = "conversation"
+    app._screen_share_active = False
+    app._attached_files = []
+    app._chat_input = MagicMock()
+    app._chat_input.get.return_value = ""
+    app._send_chat_message = MagicMock(return_value=True)
+    app.history = MagicMock()
+    app.history.get_conversation.return_value = SimpleNamespace(messages=[
+        SimpleNamespace(role="user", content="Type hello in Notepad.")
+    ])
+    proposal = ActionProposal(
+        action="type_text",
+        title="Type Text into Window",
+        permission=PermissionLevel.SAFE,
+        reason="Explicit target",
+        preview="Target window: Notepad",
+        raw_params={"window_title": "Notepad"},
+    )
+    card = SimpleNamespace(_ultron_conversation_id="conversation", _ultron_recovery_turn=False)
+
+    assert app._send_action_failure_feedback(
+        proposal,
+        "Windows did not accept the complete paste shortcut; insertion is unconfirmed.",
+        card,
+        automatic=True,
+    )
+
+    prompt = app._send_chat_message.call_args.kwargs["recovery_prompt"]
+    assert prompt.startswith("[ULTRON_ACTION_FAILURE_RECOVERY]")
+    assert "Type hello in Notepad." in prompt
+    assert "insertion is unconfirmed" in prompt
+    assert "Do not repeat the paste unless" in prompt
+    assert "No fresh screenshot is attached" in prompt
+    assert "not authorization to run it" in prompt
+    assert app._action_failure_feedback_sent
+
+
+def test_action_failure_feedback_preserves_draft_and_caps_automatic_followups() -> None:
+    app = UltronApp.__new__(UltronApp)
+    app._chat_busy = False
+    app._closing = False
+    app.active_conv_id = "conversation"
+    app._screen_share_active = False
+    app._attached_files = []
+    app._chat_input = MagicMock()
+    app._chat_input.get.return_value = "My unsent draft"
+    app._send_chat_message = MagicMock(return_value=True)
+    app.history = MagicMock()
+    app.history.get_conversation.return_value = SimpleNamespace(messages=[
+        SimpleNamespace(role="user", content="Open Chrome and type a search.")
+    ])
+    proposal = ActionProposal(
+        action="open_url",
+        title="Open URL",
+        permission=PermissionLevel.SAFE,
+        reason="Open requested page",
+        preview="https://example.com",
+    )
+    card = SimpleNamespace(_ultron_conversation_id="conversation", _ultron_recovery_turn=False)
+
+    assert not app._send_action_failure_feedback(proposal, "Open failed.", card, automatic=True)
+    app._send_chat_message.assert_not_called()
+    assert app._send_action_failure_feedback(proposal, "Open failed.", card, automatic=False)
+    app._send_chat_message.assert_called_once()
+    assert app._send_chat_message.call_args.kwargs["recovery_prompt"].startswith(
+        "[ULTRON_ACTION_FAILURE_RECOVERY]"
+    )
+    app._chat_input.delete.assert_not_called()
+
+
+def test_recovery_proposals_always_require_fresh_approval() -> None:
+    from ultron.app import _require_fresh_approval_for_recovery
+
+    safe = ActionProposal(
+        action="type_text", title="Type Text", permission=PermissionLevel.SAFE,
+        reason="Previously safe", preview="Notepad",
+    )
+    confirmed = ActionProposal(
+        action="run_shell", title="Shell", permission=PermissionLevel.CONFIRMATION_REQUIRED,
+        reason="Review", preview="whoami",
+    )
+    denied = ActionProposal(
+        action="write_any_file", title="Blocked", permission=PermissionLevel.DENIED,
+        reason="Denied by policy", preview="secret.txt",
+    )
+
+    _require_fresh_approval_for_recovery([safe, confirmed, denied])
+
+    assert safe.permission == PermissionLevel.CONFIRMATION_REQUIRED
+    assert "requires fresh approval" in safe.reason
+    assert confirmed.permission == PermissionLevel.CONFIRMATION_REQUIRED
+    assert denied.permission == PermissionLevel.DENIED
 
 
 def test_chat_queue_pump_survives_ui_callback_failure() -> None:

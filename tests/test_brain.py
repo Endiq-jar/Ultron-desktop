@@ -235,6 +235,8 @@ def test_completion_guidance_applies_to_default_and_custom_prompts(tmp_path: Pat
     assert "never emit an empty clipboard action" in DEFAULT_SYSTEM_INSTRUCTION
     assert "one ordered action array with `open_app` followed by one literal `type_text` action" in DEFAULT_SYSTEM_INSTRUCTION
     assert "current request explicitly names that target" in DEFAULT_SYSTEM_INSTRUCTION
+    assert "[ULTRON_ACTION_FAILURE_RECOVERY]" in DEFAULT_SYSTEM_INSTRUCTION
+    assert "do not blindly repeat" in DEFAULT_SYSTEM_INSTRUCTION
     assert DEFAULT_SYSTEM_INSTRUCTION.count("TASK UNDERSTANDING, COMPLETION & FOLLOW-THROUGH") == 1
 
     cfg = UltronConfig(ai_mode=AI_MODE_GEMINI, system_instruction="Custom ULTRON instructions.")

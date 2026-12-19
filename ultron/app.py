@@ -120,6 +120,19 @@ logger = get_logger("app")
 
 LIVE_SCREEN_OBSERVATION_INTERVAL_SECONDS = 2.0
 LIVE_SCREEN_MAX_FRAMES_PER_MINUTE = int(60 / LIVE_SCREEN_OBSERVATION_INTERVAL_SECONDS)
+_ACTION_FAILURE_FEEDBACK_PREFIX = "[ULTRON_ACTION_FAILURE_RECOVERY]"
+
+
+def _require_fresh_approval_for_recovery(proposals: list[ActionProposal]) -> None:
+    """Recovery model output is never authorization to execute another action."""
+    for proposal in proposals:
+        if proposal.permission == PermissionLevel.SAFE:
+            proposal.permission = PermissionLevel.CONFIRMATION_REQUIRED
+            proposal.reason = (
+                f"{proposal.reason} This is a recovery proposal after a failed action and "
+                "requires fresh approval before it can run."
+            )
+
 
 NAV_ITEMS: tuple[tuple[str, str], ...] = (
     ("home", "Home"),
@@ -1753,6 +1766,7 @@ class UltronApp:
         proposals: list[ActionProposal],
         *,
         is_live: bool = False,
+        is_recovery_turn: bool = False,
         artifacts: list[DownloadArtifact] | None = None,
     ) -> None:
         c = COLORS
@@ -1783,6 +1797,8 @@ class UltronApp:
                 else (c["ok"] if prop.permission == PermissionLevel.SAFE else c["border_accent"])
             )
             card = tk.Frame(host, bg=bg_card, highlightthickness=1, highlightbackground=border, padx=12, pady=9)
+            card._ultron_recovery_turn = is_recovery_turn  # type: ignore[attr-defined]
+            card._ultron_conversation_id = getattr(self, "active_conv_id", None)  # type: ignore[attr-defined]
             card.pack(fill=tk.X, pady=(4, 2))
 
             hdr = tk.Frame(card, bg=bg_card)
@@ -2110,6 +2126,40 @@ class UltronApp:
                 )
                 retry_btn.pack(anchor="w", pady=(7, 0))
                 card._ultron_retry_button = retry_btn  # type: ignore[attr-defined]
+            if (
+                not ok
+                and prop.permission != PermissionLevel.DENIED
+                and prop.executor is not None
+                and not message.startswith("Blocked by security policy:")
+                and not getattr(card, "_ultron_recovery_turn", False)
+            ):
+                failure_sent = self._send_action_failure_feedback(
+                    prop,
+                    message,
+                    card,
+                    automatic=True,
+                )
+                if failure_sent:
+                    status_lbl.configure(
+                        text="ULTRON received the failure; any recovery action still needs approval.",
+                        fg=c["warn"],
+                    )
+                else:
+                    failure_btn = make_button(
+                        card,
+                        "Send Failure to ULTRON",
+                        lambda p=prop, msg=message, cd=card: self._send_action_failure_feedback(
+                            p,
+                            msg,
+                            cd,
+                            automatic=False,
+                        ),
+                        variant="secondary",
+                        padx=12,
+                        pady=5,
+                    )
+                    failure_btn.pack(anchor="w", pady=(7, 0))
+                    card._ultron_failure_feedback_button = failure_btn  # type: ignore[attr-defined]
             if ok and self._screen_share_active and prop.action in {
                 "click_screen", "type_text", "press_key", "search_in_app",
             }:
@@ -2126,6 +2176,77 @@ class UltronApp:
             self._chat_scroll.scroll_to_bottom()
         except tk.TclError:
             pass
+
+    def _send_action_failure_feedback(
+        self,
+        prop: ActionProposal,
+        failure_message: str,
+        card: tk.Frame,
+        *,
+        automatic: bool,
+    ) -> bool:
+        """Send one bounded failure report to the AI without authorizing a retry."""
+        if getattr(card, "_ultron_recovery_turn", False):
+            return False
+        if getattr(self, "_chat_busy", False) or getattr(self, "_closing", False):
+            return False
+        if automatic and getattr(self, "_action_failure_feedback_sent", False):
+            return False
+        card_conversation_id = getattr(card, "_ultron_conversation_id", None)
+        active_conversation_id = getattr(self, "active_conv_id", None)
+        if card_conversation_id is not None and card_conversation_id != active_conversation_id:
+            return False
+
+        try:
+            draft = self._chat_input.get("1.0", "end-1c").strip()
+        except (AttributeError, tk.TclError):
+            return False
+        if automatic and (draft or getattr(self, "_attached_files", [])):
+            return False
+
+        conversation = self.history.get_conversation(active_conversation_id)
+        original_request = next(
+            (item.content for item in reversed(conversation.messages) if item.role == "user"),
+            "",
+        ) if conversation is not None else ""
+        if not original_request:
+            return False
+
+        safe_request = redact_secrets(original_request)[:3_000]
+        safe_failure = clean_display_text(redact_secrets(failure_message))[:1_200]
+        safe_title = clean_display_text(redact_secrets(prop.title))[:160]
+        window_title = str(prop.raw_params.get("window_title", "")).strip()
+        target = clean_display_text(redact_secrets(window_title))[:160] if window_title else safe_title
+        if prop.action == "type_text":
+            state_warning = (
+                "The paste may have partially or fully succeeded; insertion is unconfirmed. Do not "
+                "repeat the paste unless the current screen image verifies it was not inserted. "
+            )
+        else:
+            state_warning = (
+                "The action may have partially completed. Do not assume it had no effect or repeat it "
+                "unless that is safe and the current state can be checked. "
+            )
+        screen_note = (
+            "Screen sharing is enabled, so a fresh frame will be attached to this follow-up. "
+            "Inspect only what is visible."
+            if getattr(self, "_screen_share_active", False)
+            else "No fresh screenshot is attached; treat the desktop state as unknown."
+        )
+        recovery_prompt = (
+            f"{_ACTION_FAILURE_FEEDBACK_PREFIX}\n"
+            f"Original user request: {safe_request}\n"
+            f"Failed action: {prop.action} ({target})\n"
+            f"Reported result: {safe_failure}\n"
+            f"{state_warning}{screen_note} Determine the safest next step, explain the failure, and "
+            "do not claim success. Any recovery action must be emitted through the normal ULTRON "
+            "action proposal format; this follow-up is not authorization to run it. Never bypass "
+            "DENIED rules or existing approval requirements."
+        )
+        sent = self._send_chat_message(recovery_prompt=recovery_prompt)
+        if sent:
+            self._action_failure_feedback_sent = True
+        return sent
 
     def _continue_gui_task(self, prop: ActionProposal, action_result: str) -> None:
         """Let the user send a fresh shared-screen frame to continue a GUI task."""
@@ -2174,11 +2295,18 @@ class UltronApp:
         status_lbl.configure(text="Retry approved; running the same action again...", fg=COLORS["warn"])
         self._launch_proposal_worker(prop, status_lbl, badge_lbl, card, auto_executed=False)
 
-    def _send_chat_message(self) -> None:
+    def _send_chat_message(self, *, recovery_prompt: str | None = None) -> bool:
+        is_recovery_turn = recovery_prompt is not None
         if self._chat_busy:
-            return
-        raw_text = self._chat_input.get("1.0", "end-1c").strip()
-        attached_list = list(self._attached_files)
+            return False
+        if not is_recovery_turn:
+            self._action_failure_feedback_sent = False
+        raw_text = (
+            recovery_prompt
+            if is_recovery_turn
+            else self._chat_input.get("1.0", "end-1c").strip()
+        )
+        attached_list = [] if is_recovery_turn else list(self._attached_files)
         if self._screen_share_active:
             try:
                 attached_list.append(capture_screen_attachment())
@@ -2188,10 +2316,10 @@ class UltronApp:
                     text=f"Screen capture failed ({type(exc).__name__}); message was not sent.",
                     fg=COLORS["err"],
                 )
-                return
+                return False
         if not raw_text and not attached_list:
             self._chat_status_lbl.configure(text="Please enter a message or attach a file.", fg=COLORS["warn"])
-            return
+            return False
 
         if not raw_text and attached_list:
             names = ", ".join(a.name for a in attached_list)
@@ -2200,7 +2328,8 @@ class UltronApp:
         if attached_list:
             text_block = format_attachments_as_text(attached_list)
             display_content = f"{raw_text}\n\n{text_block}" if text_block else raw_text
-            self._clear_attachment()
+            if not is_recovery_turn:
+                self._clear_attachment()
         else:
             display_content = raw_text
 
@@ -2212,7 +2341,8 @@ class UltronApp:
                 parent=self.root,
             )
 
-        self._chat_input.delete("1.0", tk.END)
+        if not is_recovery_turn:
+            self._chat_input.delete("1.0", tk.END)
         image_references = [
             {
                 "name": attachment.name,
@@ -2232,7 +2362,7 @@ class UltronApp:
         )
         conv = self.history.get_conversation(self.active_conv_id)
         if conv is None:
-            return
+            return False
 
         # Re-render if this was the first message (removes empty state card)
         if len(conv.messages) == 1:
@@ -2305,6 +2435,7 @@ class UltronApp:
                 self._emit("chat_error", (conv_id, "UnexpectedError", redact_secrets(f"Unexpected error: {exc}")))
 
         self._spawn(_worker)
+        return True
 
     def _stop_chat_request(self) -> None:
         if self._chat_cancel is not None:
@@ -2408,6 +2539,7 @@ class UltronApp:
             (item.content for item in reversed(conversation.messages[:-1]) if item.role == "user"),
             "",
         ) if conversation is not None else ""
+        is_recovery_turn = user_request.lstrip().startswith(_ACTION_FAILURE_FEEDBACK_PREFIX)
         clean_md, proposals = extract_proposals(
             msg.content,
             allow_consented_commands=bool(self.config_manager.config.allow_consented_commands),
@@ -2436,7 +2568,7 @@ class UltronApp:
         # answer with a generic refusal instead of emitting an action block; route
         # the user's actual request through Command Center's typed allowlist rather
         # than trusting model-generated commands or executing free-form text.
-        if not proposals:
+        if not proposals and not is_recovery_turn:
             plan = parse_command(user_request) if user_request else None
             if (
                 plan is not None
@@ -2466,6 +2598,8 @@ class UltronApp:
                     )
                 ]
                 clean_md = f"Understood — {plan.summary}"
+        if is_recovery_turn:
+            _require_fresh_approval_for_recovery(proposals)
         dl_artifacts = detect_downloadable_artifacts(clean_md)
         if self._stream_text_widget is not None:
             if clean_md:
@@ -2479,7 +2613,13 @@ class UltronApp:
             self._auto_size_text(self._stream_text_widget)
         if self._stream_proposals_host is not None and (proposals or dl_artifacts):
             self._stream_proposals_host.pack(fill=tk.X, pady=(6, 0))
-            self._populate_proposal_cards(self._stream_proposals_host, proposals, is_live=True, artifacts=dl_artifacts)
+            self._populate_proposal_cards(
+                self._stream_proposals_host,
+                proposals,
+                is_live=True,
+                is_recovery_turn=is_recovery_turn,
+                artifacts=dl_artifacts,
+            )
         if self._stream_meta_label is not None:
             bmap = {
                 BADGE_GEMINI: (c["ok_bg"], c["ok"]),
