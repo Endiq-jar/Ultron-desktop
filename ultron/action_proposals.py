@@ -829,8 +829,8 @@ def _build_proposal(data: dict[str, Any], *, allow_consented_commands: bool = Tr
             title="Type Text into Window",
             permission=PermissionLevel.CONFIRMATION_REQUIRED,
             reason=(f"{ai_reason} — " if ai_reason else "")
-            + "ULTRON will focus exactly one visible window matching this title and type literal text only. Shell windows are blocked.",
-            preview=f"Target window: {title}\n\nExact text to type:\n{text}",
+            + "ULTRON will focus exactly one visible window matching this title, place the exact text on your Windows clipboard, and send Ctrl+V. This replaces the current clipboard contents. Shell windows are blocked.",
+            preview=f"Target window: {title}\n\nExact text to paste:\n{text}",
             raw_params=data,
             executor=lambda confirmed, value=text, target=title: type_into_window(value, target, confirmed=confirmed),
         )
@@ -1034,12 +1034,33 @@ def _build_proposal(data: dict[str, Any], *, allow_consented_commands: bool = Tr
         )
 
     if action == "clipboard_copy":
-        txt = str(data.get("text", ""))
+        raw_text = data.get("text")
+        if not isinstance(raw_text, str) or not raw_text.strip():
+            return ActionProposal(
+                action=action,
+                title="Missing Clipboard Text",
+                permission=PermissionLevel.DENIED,
+                reason="A non-empty literal 'text' value is required; ULTRON will not clear or overwrite the clipboard with empty text.",
+                preview="",
+                raw_params=data,
+                status="denied",
+            )
+        if len(raw_text) > 32_768:
+            return ActionProposal(
+                action=action,
+                title="Clipboard Text Too Long",
+                permission=PermissionLevel.DENIED,
+                reason="Clipboard copy is limited to 32,768 characters.",
+                preview=f"{len(raw_text):,} characters",
+                raw_params=data,
+                status="denied",
+            )
+        txt = raw_text
         return ActionProposal(
             action=action,
             title="Copy Text to Clipboard",
             permission=PermissionLevel.SAFE,
-            reason=ai_reason or "Copy safe text into the Windows clipboard.",
+            reason=ai_reason or "Copy the exact provided text into the Windows clipboard.",
             preview=txt[:120],
             raw_params=data,
             executor=lambda _ok, t=txt: clipboard_copy(t),

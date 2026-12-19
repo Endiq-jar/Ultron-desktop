@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from ultron import (
+    ACTION_RESULT_GUIDANCE,
     AI_MODE_GEMINI,
     AI_MODE_HYBRID,
     AI_MODE_OLLAMA,
@@ -229,6 +230,9 @@ def test_explicit_memory_question_searches_only_the_attached_approved_store(tmp_
 
 def test_completion_guidance_applies_to_default_and_custom_prompts(tmp_path: Path) -> None:
     assert TASK_COMPLETION_GUIDANCE in DEFAULT_SYSTEM_INSTRUCTION
+    assert ACTION_RESULT_GUIDANCE in DEFAULT_SYSTEM_INSTRUCTION
+    assert "does not retrieve or read search results" in DEFAULT_SYSTEM_INSTRUCTION
+    assert "never emit an empty clipboard action" in DEFAULT_SYSTEM_INSTRUCTION
     assert DEFAULT_SYSTEM_INSTRUCTION.count("TASK UNDERSTANDING, COMPLETION & FOLLOW-THROUGH") == 1
 
     cfg = UltronConfig(ai_mode=AI_MODE_GEMINI, system_instruction="Custom ULTRON instructions.")
@@ -242,6 +246,7 @@ def test_completion_guidance_applies_to_default_and_custom_prompts(tmp_path: Pat
     sent_instruction = gemini.generate_chat.call_args.kwargs["system_instruction"]
     assert "Custom ULTRON instructions." in sent_instruction
     assert TASK_COMPLETION_GUIDANCE in sent_instruction
+    assert ACTION_RESULT_GUIDANCE in sent_instruction
     assert "observable completion criteria" in sent_instruction
     assert "Stop if the user cancels or asks you to stop" in sent_instruction
     assert sent_instruction.count("TASK UNDERSTANDING, COMPLETION & FOLLOW-THROUGH") == 1
@@ -262,6 +267,7 @@ def test_previous_builtin_prompt_migrates_to_completion_contract(tmp_path: Path)
 
     assert manager.config.system_instruction == DEFAULT_SYSTEM_INSTRUCTION
     assert TASK_COMPLETION_GUIDANCE in manager.config.system_instruction
+    assert ACTION_RESULT_GUIDANCE in manager.config.system_instruction
 
 
 def test_hybrid_selects_gemini_first(tmp_path: Path) -> None:

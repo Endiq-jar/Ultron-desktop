@@ -26,6 +26,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from . import (
+    ACTION_RESULT_GUIDANCE,
     AI_MODE_GEMINI,
     AI_MODE_HYBRID,
     AI_MODE_OLLAMA,
@@ -223,10 +224,12 @@ class UltronBrain:
             "",
         )
         context_additions: list[str] = []
-        # Enforce the completion contract even when the user keeps a custom system
-        # prompt; all exits still honor cancellation, approval, safety, and budgets.
+        # Enforce task-completion and action-result honesty even with a custom
+        # system prompt; all exits still honor cancellation, approvals, and safety.
         if TASK_COMPLETION_GUIDANCE.strip() not in cfg.system_instruction:
             context_additions.append(TASK_COMPLETION_GUIDANCE)
+        if ACTION_RESULT_GUIDANCE.strip() not in cfg.system_instruction:
+            context_additions.append(ACTION_RESULT_GUIDANCE)
         research_intent = classify_research_request(latest_user_text)
         if research_intent is not None:
             if on_provider_notice is not None:

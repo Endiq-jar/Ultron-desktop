@@ -184,8 +184,68 @@ def _validate_key_target(window_title: str) -> ActionResult | None:
     return None
 
 
+def _set_clipboard_unicode_text(text: str, owner_hwnd: int) -> bool:
+    """Replace the Windows clipboard with one exact Unicode text value."""
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    hglobal_type = getattr(wintypes, "HGLOBAL", wintypes.HANDLE)
+
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.OpenClipboard.restype = wintypes.BOOL
+    user32.EmptyClipboard.argtypes = []
+    user32.EmptyClipboard.restype = wintypes.BOOL
+    user32.SetClipboardData.argtypes = [wintypes.UINT, hglobal_type]
+    user32.SetClipboardData.restype = wintypes.HANDLE
+    user32.CloseClipboard.argtypes = []
+    user32.CloseClipboard.restype = wintypes.BOOL
+    kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    kernel32.GlobalAlloc.restype = hglobal_type
+    kernel32.GlobalLock.argtypes = [hglobal_type]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [hglobal_type]
+    kernel32.GlobalUnlock.restype = wintypes.BOOL
+    kernel32.GlobalFree.argtypes = [hglobal_type]
+    kernel32.GlobalFree.restype = hglobal_type
+
+    payload = (text + "\0").encode("utf-16-le", errors="strict")
+    movable_zeroed = 0x0002 | 0x0040  # GMEM_MOVEABLE | GMEM_ZEROINIT
+    handle = kernel32.GlobalAlloc(movable_zeroed, len(payload))
+    if not handle:
+        return False
+
+    pointer = None
+    clipboard_open = False
+    clipboard_owns_handle = False
+    try:
+        pointer = kernel32.GlobalLock(handle)
+        if not pointer:
+            return False
+        ctypes.memmove(pointer, payload, len(payload))
+        kernel32.GlobalUnlock(handle)
+        pointer = None
+
+        if not user32.OpenClipboard(owner_hwnd):
+            return False
+        clipboard_open = True
+        if not user32.EmptyClipboard():
+            return False
+        if not user32.SetClipboardData(13, handle):  # CF_UNICODETEXT
+            return False
+        clipboard_owns_handle = True
+        return True
+    finally:
+        if pointer:
+            kernel32.GlobalUnlock(handle)
+        if clipboard_open:
+            user32.CloseClipboard()
+        if not clipboard_owns_handle:
+            kernel32.GlobalFree(handle)
+
+
 def type_into_window(text: str, window_title: str, *, confirmed: bool = False) -> ActionResult:
-    """Type bounded single-line literal text only into one uniquely matched visible window."""
+    """Paste bounded single-line literal text into one uniquely matched visible window."""
     if not confirmed:
         return ActionResult(ok=False, message="Typing requires explicit approval.")
     if not isinstance(text, str) or not text or len(text) > MAX_TYPED_CHARACTERS:
@@ -198,21 +258,43 @@ def type_into_window(text: str, window_title: str, *, confirmed: bool = False) -
 
     try:
         user32 = _windows_user32()
-        _focus_target_window(user32, window_title.strip())
-        events: list[tuple[int, int, int]] = []
+        hwnd = _focus_target_window(user32, window_title.strip())
+        if not _set_clipboard_unicode_text(text, hwnd):
+            return ActionResult(ok=False, message="Could not place the requested text on the Windows clipboard; nothing was pasted.")
+        if int(user32.GetForegroundWindow() or 0) != hwnd:
+            return ActionResult(ok=False, message="The target window lost focus; text is on the clipboard but was not pasted.")
+
         key_up = 0x0002
-        unicode_key = 0x0004
-        for char in text:
-            encoded = char.encode("utf-16-le", errors="strict")
-            for offset in range(0, len(encoded), 2):
-                unit = int.from_bytes(encoded[offset : offset + 2], "little")
-                events.append((0, unit, unicode_key))
-                events.append((0, unit, unicode_key | key_up))
-        if not _send_keyboard_events(user32, events):
-            return ActionResult(ok=False, message="Windows accepted only part of the typing request.")
-        return ActionResult(ok=True, message=f"Typed {len(text)} character(s) into the approved window.")
+        paste_events = [
+            (0x11, 0, 0),  # VK_CONTROL down
+            (0x56, 0, 0),  # V down
+            (0x56, 0, key_up),
+            (0x11, 0, key_up),  # VK_CONTROL up
+        ]
+        sent = False
+        try:
+            sent = _send_keyboard_events(user32, paste_events)
+        finally:
+            if not sent:
+                # Ensure a short/partial SendInput call cannot leave Ctrl or V held down.
+                try:
+                    _send_keyboard_events(user32, [(0x56, 0, key_up), (0x11, 0, key_up)])
+                except (OSError, AttributeError, ctypes.ArgumentError):
+                    pass
+        if not sent:
+            return ActionResult(ok=False, message="Windows did not accept the complete paste shortcut; the text remains on the clipboard, but insertion is unconfirmed.")
+        return ActionResult(
+            ok=True,
+            message=(
+                f"Sent Ctrl+V for {len(text)} character(s) to the approved foreground window. "
+                "Windows accepted the paste shortcut; the target app's contents were not read back."
+            ),
+        )
     except (OSError, AttributeError, ValueError, UnicodeError, ctypes.ArgumentError) as exc:
-        return ActionResult(ok=False, message=f"Typing failed safely ({type(exc).__name__}); no shell or clipboard was used.")
+        return ActionResult(
+            ok=False,
+            message=f"Typing failed safely ({type(exc).__name__}); no shell command was run, and clipboard contents may have changed.",
+        )
 
 
 def press_key_in_window(key: str, window_title: str, *, confirmed: bool = False) -> ActionResult:

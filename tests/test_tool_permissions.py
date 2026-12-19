@@ -4,13 +4,16 @@ from __future__ import annotations
 import base64
 import json
 import sys
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from ultron import desktop_control
 from ultron.action_proposals import MAX_PROPOSALS_PER_REPLY, extract_proposals
 from ultron.actions import open_file
+from ultron.consent_actions import write_any_text_file
 from ultron.desktop_control import (
     capture_screen_attachment,
     click_screen,
@@ -19,6 +22,7 @@ from ultron.desktop_control import (
 )
 from ultron.exceptions import ActionSecurityError
 from ultron.pc_power import (
+    clipboard_copy,
     clipboard_read,
     play_video,
     read_screen_text,
@@ -112,6 +116,76 @@ def test_clipboard_reader_refuses_without_explicit_approval() -> None:
     assert "approval" in result.message.lower()
 
 
+@pytest.mark.parametrize("payload", [
+    {"action": "clipboard_copy"},
+    {"action": "clipboard_copy", "text": ""},
+    {"action": "clipboard_copy", "text": "   "},
+])
+def test_clipboard_copy_rejects_missing_or_empty_text(payload: dict[str, str]) -> None:
+    _, proposals = extract_proposals(f"```ultron-action\n{json.dumps(payload)}\n```")
+    assert len(proposals) == 1
+    assert proposals[0].permission == PermissionLevel.DENIED
+    assert proposals[0].executor is None
+    assert "non-empty" in proposals[0].reason.lower()
+
+
+def test_clipboard_copy_requires_explicit_text_and_enforces_size_limit() -> None:
+    result = clipboard_copy("")
+    assert not result.ok
+    assert "non-empty" in result.message.lower()
+    too_long = clipboard_copy("x" * 32_769)
+    assert not too_long.ok
+    assert "32,768" in too_long.message
+
+    _, valid = extract_proposals(
+        '```ultron-action\n{"action":"clipboard_copy","text":"Paste this"}\n```'
+    )
+    assert len(valid) == 1
+    assert valid[0].permission == PermissionLevel.SAFE
+    assert valid[0].preview == "Paste this"
+
+
+def test_save_file_proposal_writes_to_downloads_only_after_approval(tmp_path: Path, monkeypatch) -> None:
+    downloads = tmp_path / "Downloads"
+    monkeypatch.setattr("ultron.consent_actions.get_downloads_directory", lambda: downloads)
+    payload = {
+        "action": "save_file",
+        "filename": "TurtleLauncher_Info.txt",
+        "content": "TurtleLauncher notes, created through ULTRON's save action.",
+        "folder": "downloads",
+    }
+    _, proposals = extract_proposals(f"```ultron-action\n{json.dumps(payload)}\n```")
+
+    assert len(proposals) == 1
+    proposal = proposals[0]
+    assert proposal.permission == PermissionLevel.CONFIRMATION_REQUIRED
+    assert proposal.executor is not None
+    assert not downloads.exists()
+    assert not proposal.executor(False).ok
+    assert not downloads.exists()
+
+    result = proposal.executor(True)
+    saved = downloads / "TurtleLauncher_Info.txt"
+    assert result.ok
+    assert saved.read_text(encoding="utf-8") == payload["content"]
+    assert result.data["path"] == str(saved)
+
+
+def test_write_any_file_permission_error_suggests_writable_user_location(tmp_path: Path, monkeypatch) -> None:
+    target = tmp_path / "protected" / "notes.txt"
+
+    def denied_write(_self, _data, *args, **kwargs):
+        raise PermissionError("access denied")
+
+    monkeypatch.setattr(Path, "write_text", denied_write)
+    result = write_any_text_file(target, "notes", confirmed=True)
+
+    assert not result.ok
+    assert "Permission denied" in result.message
+    assert "Downloads or Documents" in result.message
+    assert "Save As" in result.message
+
+
 def test_screen_ocr_is_confirmation_gated() -> None:
     prose, proposals = extract_proposals(
         'Read my screen.\n\n```ultron-action\n{"action":"read_screen_text"}\n```'
@@ -175,6 +249,81 @@ def test_mouse_click_and_keyboard_typing_require_fresh_action_approval() -> None
     assert typing[0].permission == PermissionLevel.CONFIRMATION_REQUIRED
     assert "Hello" in typing[0].preview
     assert "approval" in type_into_window("Hello", "Notepad", confirmed=False).message.lower()
+
+
+def test_type_text_pastes_literal_text_through_clipboard_after_approval(monkeypatch) -> None:
+    user32 = SimpleNamespace(GetForegroundWindow=MagicMock(return_value=123))
+    focus = MagicMock(return_value=123)
+    clipboard = MagicMock(return_value=True)
+    send = MagicMock(return_value=True)
+    monkeypatch.setattr(desktop_control, "_windows_user32", lambda: user32)
+    monkeypatch.setattr(desktop_control, "_focus_target_window", focus)
+    monkeypatch.setattr(desktop_control, "_set_clipboard_unicode_text", clipboard)
+    monkeypatch.setattr(desktop_control, "_send_keyboard_events", send)
+
+    result = type_into_window("TurtleLauncher — résumé", "Notepad", confirmed=True)
+
+    assert result.ok
+    assert "Sent Ctrl+V" in result.message
+    assert "not read back" in result.message
+    focus.assert_called_once_with(user32, "Notepad")
+    clipboard.assert_called_once_with("TurtleLauncher — résumé", 123)
+    send.assert_called_once_with(user32, [
+        (0x11, 0, 0),
+        (0x56, 0, 0),
+        (0x56, 0, 0x0002),
+        (0x11, 0, 0x0002),
+    ])
+
+
+def test_unicode_clipboard_writer_builds_cf_unicode_text(monkeypatch) -> None:
+    import ctypes
+
+    text = "TurtleLauncher — résumé"
+    payload = (text + "\0").encode("utf-16-le")
+    memory = ctypes.create_string_buffer(len(payload))
+    handle = ctypes.cast(memory, ctypes.c_void_p)
+    user32 = SimpleNamespace(
+        OpenClipboard=MagicMock(return_value=1),
+        EmptyClipboard=MagicMock(return_value=1),
+        SetClipboardData=MagicMock(return_value=handle),
+        CloseClipboard=MagicMock(return_value=1),
+    )
+    kernel32 = SimpleNamespace(
+        GlobalAlloc=MagicMock(return_value=handle),
+        GlobalLock=MagicMock(return_value=ctypes.addressof(memory)),
+        GlobalUnlock=MagicMock(return_value=0),
+        GlobalFree=MagicMock(return_value=None),
+    )
+    monkeypatch.setattr(
+        desktop_control.ctypes,
+        "windll",
+        SimpleNamespace(user32=user32, kernel32=kernel32),
+        raising=False,
+    )
+
+    assert desktop_control._set_clipboard_unicode_text(text, 456)
+    assert ctypes.string_at(ctypes.addressof(memory), len(payload)) == payload
+    user32.OpenClipboard.assert_called_once_with(456)
+    user32.SetClipboardData.assert_called_once_with(13, handle)
+    user32.CloseClipboard.assert_called_once_with()
+    kernel32.GlobalFree.assert_not_called()
+
+
+def test_type_text_reports_partial_paste_and_releases_keys(monkeypatch) -> None:
+    user32 = SimpleNamespace(GetForegroundWindow=MagicMock(return_value=123))
+    send = MagicMock(side_effect=[False, True])
+    monkeypatch.setattr(desktop_control, "_windows_user32", lambda: user32)
+    monkeypatch.setattr(desktop_control, "_focus_target_window", lambda _user32, _title: 123)
+    monkeypatch.setattr(desktop_control, "_set_clipboard_unicode_text", lambda _text, _owner: True)
+    monkeypatch.setattr(desktop_control, "_send_keyboard_events", send)
+
+    result = type_into_window("Hello", "Notepad", confirmed=True)
+
+    assert not result.ok
+    assert "insertion is unconfirmed" in result.message
+    assert send.call_count == 2
+    assert send.call_args_list[1].args[1] == [(0x56, 0, 0x0002), (0x11, 0, 0x0002)]
 
 
 def test_enter_and_tab_keys_are_individually_confirmation_gated() -> None:

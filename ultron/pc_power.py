@@ -980,8 +980,12 @@ def clipboard_read(*, confirmed: bool = False, max_chars: int = 32_768) -> Actio
 
 
 def clipboard_copy(text: str) -> ActionResult:
-    """Copy plain text to the Windows clipboard safely."""
-    content = str(text or "")
+    """Copy bounded, non-empty plain text to the Windows clipboard safely."""
+    if not isinstance(text, str) or not text.strip():
+        return ActionResult(ok=False, message="Clipboard copy requires non-empty literal text.")
+    if len(text) > 32_768:
+        return ActionResult(ok=False, message="Clipboard copy is limited to 32,768 characters.")
+    content = text
     if sys.platform == "win32":
         try:
             subprocess.run(["clip.exe"], input=content, text=True, shell=False, check=True, timeout=5)

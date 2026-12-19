@@ -237,6 +237,14 @@ def write_any_text_file(
             message=f"{verb} file ({len(content):,} chars):\n{target}",
             data={"path": str(target)},
         )
+    except PermissionError as exc:
+        return ActionResult(
+            ok=False,
+            message=(
+                f"Permission denied writing '{target}': {exc}. This location may be protected; "
+                "choose a writable user folder such as Downloads or Documents, or use Save As."
+            ),
+        )
     except OSError as exc:
         return ActionResult(ok=False, message=f"Failed to write '{target}': {exc}")
 
