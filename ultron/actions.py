@@ -21,6 +21,7 @@ from .security import (
     PermissionLevel,
     evaluate_builtin_app,
     evaluate_file_access,
+    evaluate_file_open,
     evaluate_file_transfer,
     evaluate_terminal_command,
     evaluate_text_read,
@@ -153,6 +154,50 @@ def _find_edge_executable() -> str | None:
     return _find_app_executable("edge")
 
 
+def launch_browser_url(
+    app_key: str,
+    url: str,
+    *,
+    confirmed: bool = False,
+    executable_path: str | Path | None = None,
+) -> ActionResult:
+    """Open an HTTP(S) URL in a supported browser after explicit confirmation."""
+    if not confirmed:
+        return ActionResult(ok=False, message="Explicit approval is required before opening a URL in a browser.")
+    if app_key not in {"edge", "chrome", "firefox"}:
+        raise ActionSecurityError("Only allowlisted browser applications may open a URL.")
+    app_decision = evaluate_builtin_app(app_key)
+    if app_decision.level == PermissionLevel.DENIED:
+        raise ActionSecurityError(app_decision.reason)
+    url_decision = evaluate_url(url)
+    if url_decision.level == PermissionLevel.DENIED:
+        raise ActionSecurityError(url_decision.reason)
+    if sys.platform != "win32":
+        return ActionResult(
+            ok=False,
+            message=f"Launching {app_key.title()} with a URL requires Windows 10/11 (current OS: {sys.platform}).",
+        )
+
+    app_exe = str(Path(executable_path).expanduser().resolve(strict=False)) if executable_path else _find_app_executable(app_key)
+    if not app_exe:
+        return ActionResult(ok=False, message=f"Could not find an installed executable for '{app_key}'.")
+    from .file_io import get_downloads_directory
+
+    executable_decision = evaluate_file_open(
+        app_exe,
+        downloads_directory=get_downloads_directory(),
+    )
+    if executable_decision.level == PermissionLevel.DENIED:
+        raise ActionSecurityError(executable_decision.reason)
+
+    try:
+        subprocess.Popen([app_exe, url_decision.exact_command], shell=False)
+        logger.info("Launched confirmed browser URL in %s.", app_key)
+        return ActionResult(ok=True, message=f"Launched {app_key.title()} with the approved URL.")
+    except (OSError, FileNotFoundError) as exc:
+        return ActionResult(ok=False, message=f"Could not launch {app_key.title()} with the approved URL: {exc}")
+
+
 def launch_builtin_app(app_key: str, *, url: str | None = None) -> ActionResult:
     """Launch an allowlisted Windows utility safely (never invokes a shell).
 
@@ -174,6 +219,7 @@ def launch_builtin_app(app_key: str, *, url: str | None = None) -> ActionResult:
             or len(parsed.query) <= 2
         ):
             raise ActionSecurityError("Only Google search URLs may be opened in Edge or Chrome by this safe launcher.")
+        return launch_browser_url(app_key, url, confirmed=True)
 
     try:
         if app_key == "browser":
@@ -204,7 +250,7 @@ def launch_builtin_app(app_key: str, *, url: str | None = None) -> ActionResult:
                         ok=False,
                         message=f"{app_name} is allowlisted but was not found in PATH or standard install locations. Check that it is installed.",
                     )
-                cmd = [app_exe, url] if url else [app_exe]
+                cmd = [app_exe]
             else:
                 win_cmds: dict[str, list[str]] = {
                     "notepad": ["notepad.exe"],
@@ -285,11 +331,15 @@ def open_folder(folder_path: str | Path) -> ActionResult:
         return ActionResult(ok=False, message=f"Could not open folder '{target}': {exc}")
 
 
-def open_file(file_path: str | Path) -> ActionResult:
-    """Open an existing non-sensitive file with its default OS application."""
-    decision = evaluate_file_access(file_path, action="open")
+def open_file(file_path: str | Path, *, confirmed: bool = False) -> ActionResult:
+    """Open a supported file instantly; require approval for active or unknown types."""
+    from .file_io import get_downloads_directory
+
+    decision = evaluate_file_open(file_path, downloads_directory=get_downloads_directory())
     if decision.level == PermissionLevel.DENIED:
         raise ActionSecurityError(decision.reason)
+    if decision.level == PermissionLevel.CONFIRMATION_REQUIRED and not confirmed:
+        return ActionResult(ok=False, message="Explicit approval is required before opening this active or unknown file type.")
 
     target = Path(file_path).expanduser().resolve()
     if not target.exists():

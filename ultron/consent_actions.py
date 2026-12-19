@@ -19,13 +19,14 @@ from __future__ import annotations
 import base64
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from .actions import ActionResult, get_known_folder
+from .actions import ActionResult, get_known_folder, launch_browser_url
 from .exceptions import ActionSecurityError
 from .file_io import (
     get_downloads_directory,
@@ -34,7 +35,7 @@ from .file_io import (
     unique_download_path,
 )
 from .logger import get_logger, redact_secrets
-from .security import PermissionLevel, _is_sensitive_path
+from .security import ACTIVE_LAUNCHABLE_EXTENSIONS, PermissionLevel, _is_sensitive_path
 
 logger = get_logger("consent_actions")
 
@@ -274,33 +275,95 @@ def delete_file_consented(
         return ActionResult(ok=False, message=f"Failed to delete '{target}': {exc}")
 
 
+_BROWSER_EXECUTABLES = {
+    "msedge.exe": "edge",
+    "chrome.exe": "chrome",
+    "firefox.exe": "firefox",
+}
+
+
+def _validated_launch_path(path: str | Path) -> Path:
+    """Resolve a launch binary/path and enforce sensitive/Downloads restrictions."""
+    resolved = Path(path).expanduser().resolve(strict=False)
+    if _is_sensitive_path(resolved):
+        raise ActionSecurityError(f"Refusing to open sensitive credential path '{resolved.name}'.")
+    downloads_root = get_downloads_directory().resolve(strict=False)
+    try:
+        in_downloads = resolved.is_relative_to(downloads_root)
+    except AttributeError:  # Python versions before Path.is_relative_to
+        in_downloads = downloads_root == resolved or downloads_root in resolved.parents
+    if in_downloads and resolved.suffix.lower() in ACTIVE_LAUNCHABLE_EXTENSIONS:
+        raise ActionSecurityError(
+            "ULTRON will not launch an executable or script from its Downloads folder. "
+            "Review it and launch manually only if you trust it."
+        )
+    return resolved
+
+
+def _parse_browser_launch_target(target: str) -> tuple[str, str, str] | None:
+    """Parse the supported ``browser.exe URL`` form without invoking a shell."""
+    try:
+        parts = shlex.split(target, posix=False)
+    except ValueError:
+        return None
+    parts = [
+        part[1:-1] if len(part) >= 2 and part[0] == part[-1] and part[0] in {"'", '"'} else part
+        for part in parts
+    ]
+    if len(parts) != 2:
+        return None
+    browser_key = _BROWSER_EXECUTABLES.get(Path(parts[0]).name.lower())
+    if browser_key is None:
+        return None
+    return browser_key, parts[0], parts[1]
+
+
 def launch_any_target(target: str, *, confirmed: bool = False) -> ActionResult:
-    """Launch any user-approved app, path, document, or URL."""
+    """Launch a user-approved path, app, or browser URL without shell parsing."""
     if not confirmed:
         return ActionResult(ok=False, message="Explicit approval is required to launch custom targets.")
     raw = (target or "").strip()
     if not raw:
         return ActionResult(ok=False, message="Launch target cannot be empty.")
-    p = Path(raw).expanduser()
-    resolved = p.resolve(strict=False)
-    if _is_sensitive_path(resolved):
-        raise ActionSecurityError(f"Refusing to open sensitive credential path '{resolved.name}'.")
-    downloads_root = get_downloads_directory().resolve(strict=False)
-    executable_extensions = {".exe", ".msi", ".com", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jar"}
+
     try:
-        in_downloads = resolved.is_relative_to(downloads_root)
-    except AttributeError:  # Python versions before Path.is_relative_to
-        in_downloads = downloads_root == resolved or downloads_root in resolved.parents
-    if in_downloads and resolved.suffix.lower() in executable_extensions:
-        raise ActionSecurityError("ULTRON will not launch an executable or script from its Downloads folder. Review it and launch manually only if you trust it.")
-    try:
+        if sys.platform == "win32":
+            browser_target = _parse_browser_launch_target(raw)
+            if browser_target is not None:
+                browser_key, executable, url = browser_target
+                executable_path = Path(executable).expanduser()
+                explicit_executable = (
+                    executable_path.is_absolute()
+                    or bool(executable_path.drive)
+                    or executable_path.parent != Path(".")
+                )
+                if not explicit_executable:
+                    from .actions import _find_app_executable
+
+                    found = _find_app_executable(browser_key)
+                    if not found:
+                        return ActionResult(
+                            ok=False,
+                            message=f"{browser_key.title()} is not installed in a standard location or PATH.",
+                        )
+                    executable = found
+                safe_executable = _validated_launch_path(executable)
+                return launch_browser_url(
+                    browser_key,
+                    url,
+                    confirmed=True,
+                    executable_path=safe_executable,
+                )
+
+        path = Path(raw).expanduser()
+        _validated_launch_path(path)
         if sys.platform == "win32":
             os.startfile(raw)  # type: ignore[attr-defined]
             return ActionResult(ok=True, message=f"Launched: {raw}")
-        if p.exists():
+        if path.exists():
             opener = "open" if sys.platform == "darwin" else "xdg-open"
-            subprocess.Popen([opener, str(p)], shell=False)
-            return ActionResult(ok=True, message=f"Opened: {p}")
+            subprocess.Popen([opener, str(path)], shell=False)
+            return ActionResult(ok=True, message=f"Opened: {path}")
         return ActionResult(ok=False, message=f"Launching '{raw}' runs natively on Windows 10/11 (current OS: {sys.platform}).")
     except (OSError, FileNotFoundError) as exc:
         return ActionResult(ok=False, message=f"Could not launch '{raw}': {exc}")

@@ -5,16 +5,91 @@ import base64
 import json
 import sys
 from types import ModuleType, SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
 
 from ultron.action_proposals import MAX_PROPOSALS_PER_REPLY, extract_proposals
+from ultron.actions import open_file
 from ultron.desktop_control import (
     capture_screen_attachment,
     click_screen,
     press_key_in_window,
     type_into_window,
 )
-from ultron.pc_power import clipboard_read, read_screen_text, take_screenshot
+from ultron.exceptions import ActionSecurityError
+from ultron.pc_power import (
+    clipboard_read,
+    play_video,
+    read_screen_text,
+    take_screenshot,
+)
 from ultron.security import PermissionLevel
+
+
+def test_open_file_only_auto_opens_passive_document_and_media_types(tmp_path) -> None:
+    safe_path = tmp_path / "notes.txt"
+    safe_json = json.dumps({"action": "open_file", "path": str(safe_path)})
+    _, safe_proposals = extract_proposals(f"```ultron-action\n{safe_json}\n```")
+    assert len(safe_proposals) == 1
+    assert safe_proposals[0].permission == PermissionLevel.SAFE
+
+    executable_path = tmp_path / "installer.exe"
+    active_json = json.dumps({"action": "open_file", "path": str(executable_path)})
+    _, active_proposals = extract_proposals(f"```ultron-action\n{active_json}\n```")
+    assert len(active_proposals) == 1
+    assert active_proposals[0].permission == PermissionLevel.CONFIRMATION_REQUIRED
+    assert "active content" in active_proposals[0].reason.lower()
+    assert active_proposals[0].executor is not None
+    assert not active_proposals[0].executor(False).ok
+
+
+def test_open_file_handler_enforces_active_content_approval(tmp_path, monkeypatch) -> None:
+    executable_path = tmp_path / "installer.exe"
+    executable_path.write_bytes(b"not a real executable")
+    startfile = MagicMock()
+    monkeypatch.setattr("ultron.actions.sys.platform", "win32")
+    monkeypatch.setattr("ultron.actions.os.startfile", startfile, raising=False)
+
+    unconfirmed = open_file(executable_path)
+    assert not unconfirmed.ok
+    assert "approval" in unconfirmed.message.lower()
+
+    confirmed = open_file(executable_path, confirmed=True)
+    assert confirmed.ok
+    startfile.assert_called_once_with(str(executable_path.resolve()))
+
+
+def test_downloaded_executables_remain_blocked_for_open_file(tmp_path, monkeypatch) -> None:
+    downloads = tmp_path / "Downloads"
+    executable_path = downloads / "installer.exe"
+    downloads.mkdir()
+    executable_path.write_bytes(b"not a real executable")
+    monkeypatch.setattr("ultron.action_proposals.get_downloads_directory", lambda: downloads)
+    monkeypatch.setattr("ultron.file_io.get_downloads_directory", lambda: downloads)
+
+    payload = json.dumps({"action": "open_file", "path": str(executable_path)})
+    _, proposals = extract_proposals(f"```ultron-action\n{payload}\n```")
+    assert len(proposals) == 1
+    assert proposals[0].permission == PermissionLevel.DENIED
+    with pytest.raises(ActionSecurityError, match="will not launch"):
+        open_file(executable_path, confirmed=True)
+
+
+def test_play_video_cannot_open_non_video_files(tmp_path, monkeypatch) -> None:
+    executable_path = tmp_path / "installer.exe"
+    executable_path.write_bytes(b"not a real executable")
+    open_mock = MagicMock()
+    monkeypatch.setattr("ultron.pc_power.open_file", open_mock)
+
+    result = play_video(path=str(executable_path))
+    assert not result.ok
+    open_mock.assert_not_called()
+
+    video_json = json.dumps({"action": "play_video", "path": str(executable_path)})
+    _, proposals = extract_proposals(f"```ultron-action\n{video_json}\n```")
+    assert len(proposals) == 1
+    assert proposals[0].permission == PermissionLevel.DENIED
 
 
 def test_clipboard_read_proposal_requires_confirmation() -> None:

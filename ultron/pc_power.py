@@ -2,7 +2,7 @@
 video playback, web search, screenshots, brightness, process list, Recycle Bin.
 
 Security invariants:
-- ``SAFE`` actions (deep Settings pages, volume/media keys, screenshots, cleanup scan,
+- ``SAFE`` actions (deep Settings pages, volume/media keys, cleanup scan, allowlisted
   local video playback, safe search URLs, process/folder listing, lock PC, cancel shutdown)
   can execute instantly with no button when ``require_permission_always`` is False.
 - ``CONFIRMATION_REQUIRED`` actions (clean temp files, empty Recycle Bin, send file to
@@ -28,7 +28,7 @@ from pathlib import Path
 from .actions import ActionResult, get_known_folder, open_file
 from .exceptions import ActionSecurityError
 from .logger import get_logger
-from .security import PermissionLevel, evaluate_file_access
+from .security import VIDEO_FILE_EXTENSIONS, PermissionLevel, evaluate_file_access
 
 logger = get_logger("pc_power")
 
@@ -159,7 +159,7 @@ _SEARCH_ENGINES: dict[str, str] = {
     "reddit": "https://www.reddit.com/search/?q={q}",
 }
 
-_VIDEO_EXTENSIONS = frozenset({".mp4", ".mkv", ".mov", ".avi", ".webm", ".wmv", ".m4v", ".flv"})
+_VIDEO_EXTENSIONS = VIDEO_FILE_EXTENSIONS
 
 
 def resolve_settings_page(page: str) -> tuple[str, str] | None:
@@ -652,8 +652,15 @@ def play_video(path: str = "", query: str = "") -> ActionResult:
     q_str = (query or "").strip()
 
     if p_str:
-        target = Path(p_str).expanduser()
-        if target.exists() and target.is_file():
+        target = Path(p_str).expanduser().resolve(strict=False)
+        if target.suffix.lower() not in _VIDEO_EXTENSIONS:
+            return ActionResult(
+                ok=False,
+                message="Only supported video file types may be opened by the play_video action.",
+            )
+        if target.exists():
+            if not target.is_file():
+                return ActionResult(ok=False, message=f"Video path is not a file: {target}")
             return open_file(target)
 
     # Search Videos & Downloads for matching local video file

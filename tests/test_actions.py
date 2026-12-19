@@ -158,18 +158,18 @@ def test_sensitive_actions_require_confirmation(tmp_path: Path) -> None:
 )
 def test_compound_browser_search_uses_the_requested_query(user_prompt: str, browser: str, query: str) -> None:
     from unittest.mock import Mock
+    from urllib.parse import quote_plus
 
     plan = parse_command(user_prompt)
+    expected_url = f"https://www.google.com/search?q={quote_plus(query)}"
     assert plan.intent == "search_in_app"
     assert plan.permission == PermissionLevel.SAFE
     assert query in plan.summary
-    assert query in plan.exact_command
-    assert "search URL" in plan.exact_command
+    assert plan.exact_command == expected_url
     with patch("ultron.command_router.launch_builtin_app", return_value=Mock(ok=True)) as launch:
         result = plan.executor(False)
     assert result.ok
-    launch.assert_called_once_with(browser)
-    assert "google.com/search" not in plan.exact_command
+    launch.assert_called_once_with(browser, url=expected_url)
 
     # Arbitrary executable requests are not folded into the safe browser-search route.
     assert parse_command("open Edge and run powershell").intent != "search_in_app"

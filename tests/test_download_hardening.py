@@ -107,6 +107,58 @@ def test_downloaded_executable_cannot_be_launched_by_ai(tmp_path: Path) -> None:
             launch_any_target(str(installer), confirmed=True)
 
 
+def test_edge_executable_and_url_are_launched_as_separate_argv(tmp_path: Path) -> None:
+    edge = tmp_path / "msedge.exe"
+    edge.write_bytes(b"fake executable for test")
+    url = "https://www.google.com/search?q=what+is+turtlelauncher"
+
+    with (
+        patch("ultron.consent_actions.sys.platform", "win32"),
+        patch("ultron.actions._find_app_executable", return_value=str(edge)) as find_app,
+        patch("ultron.actions.subprocess.Popen") as popen,
+    ):
+        result = launch_any_target(f"msedge.exe {url}", confirmed=True)
+
+    assert result.ok
+    find_app.assert_called_once_with("edge")
+    popen.assert_called_once_with([str(edge.resolve()), url], shell=False)
+
+
+def test_edge_target_parses_quoted_install_path_with_spaces(tmp_path: Path) -> None:
+    edge = tmp_path / "Program Files" / "Microsoft Edge" / "msedge.exe"
+    edge.parent.mkdir(parents=True)
+    edge.write_bytes(b"fake executable for test")
+    url = "https://www.google.com/search?q=a+b&c=d"
+    target = f'"{edge}" "{url}"'
+
+    with (
+        patch("ultron.consent_actions.sys.platform", "win32"),
+        patch("ultron.actions.subprocess.Popen") as popen,
+    ):
+        result = launch_any_target(target, confirmed=True)
+
+    assert result.ok
+    popen.assert_called_once_with([str(edge.resolve()), url], shell=False)
+
+
+def test_edge_command_line_remains_confirmation_gated_and_rejects_unsafe_schemes(tmp_path: Path) -> None:
+    edge = tmp_path / "msedge.exe"
+    edge.write_bytes(b"fake executable for test")
+    target = "msedge.exe https://example.com/"
+    unconfirmed = launch_any_target(target)
+    assert not unconfirmed.ok
+    assert "approval" in unconfirmed.message.lower()
+
+    with (
+        patch("ultron.consent_actions.sys.platform", "win32"),
+        patch("ultron.actions._find_app_executable", return_value=str(edge)),
+        patch("ultron.actions.subprocess.Popen") as popen,
+        pytest.raises(ActionSecurityError, match="Only http:// and https://"),
+    ):
+        launch_any_target("msedge.exe javascript:alert(1)", confirmed=True)
+    popen.assert_not_called()
+
+
 def test_command_hard_deny_protects_security_settings_and_remote_execution() -> None:
     for command in (
         "Set-MpPreference -DisableRealtimeMonitoring $true",

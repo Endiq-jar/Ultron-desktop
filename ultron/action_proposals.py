@@ -59,7 +59,11 @@ from .desktop_control import (
     press_key_in_window,
     type_into_window,
 )
-from .file_io import _validate_public_http_url, download_url_to_downloads
+from .file_io import (
+    _validate_public_http_url,
+    download_url_to_downloads,
+    get_downloads_directory,
+)
 from .pc_power import (
     analyze_cleanup,
     cancel_shutdown,
@@ -93,9 +97,11 @@ from .productivity import (
     list_automations,
 )
 from .security import (
+    VIDEO_FILE_EXTENSIONS,
     PermissionLevel,
     evaluate_builtin_app,
     evaluate_file_access,
+    evaluate_file_open,
     evaluate_file_transfer,
     evaluate_terminal_command,
     evaluate_text_for_denial,
@@ -682,14 +688,25 @@ def _build_proposal(data: dict[str, Any], *, allow_consented_commands: bool = Tr
         path = str(data.get("path", "")).strip()
         query = str(data.get("query", "")).strip()
         if path:
-            dec = evaluate_file_access(path, action="open")
+            video_path = Path(path).expanduser().resolve(strict=False)
+            if video_path.suffix.lower() not in VIDEO_FILE_EXTENSIONS:
+                return ActionProposal(
+                    action=action,
+                    title="Blocked non-video target",
+                    permission=PermissionLevel.DENIED,
+                    reason="The play_video action accepts only supported local video file types.",
+                    preview=path,
+                    raw_params=data,
+                    status="denied",
+                )
+            dec = evaluate_file_access(video_path, action="open")
             if dec.level == PermissionLevel.DENIED:
                 return ActionProposal(action=action, title="Blocked video path", permission=PermissionLevel.DENIED, reason=dec.reason, preview=path, raw_params=data, status="denied")
         return ActionProposal(
             action=action,
             title=f"Play Video{f': {query}' if query else ''}",
             permission=PermissionLevel.SAFE,
-            reason=ai_reason or "Open matching local video file (or search YouTube).",
+            reason=ai_reason or "Open a supported local video file (or search YouTube).",
             preview=path or query or "Most recent video in Videos/Downloads",
             raw_params=data,
             executor=lambda _ok, p=path, q=query: play_video(path=p, query=q),
@@ -1182,17 +1199,17 @@ def _build_proposal(data: dict[str, Any], *, allow_consented_commands: bool = Tr
         path = str(data.get("path", "")).strip()
         if not path:
             return ActionProposal(action=action, title="Invalid file action", permission=PermissionLevel.DENIED, reason="Missing file path.", preview="", raw_params=data, status="denied")
-        dec = evaluate_file_access(path, action="open")
+        dec = evaluate_file_open(path, downloads_directory=get_downloads_directory())
         if dec.level == PermissionLevel.DENIED:
             return ActionProposal(action=action, title="Blocked file access", permission=PermissionLevel.DENIED, reason=dec.reason, preview=path, raw_params=data, status="denied")
         return ActionProposal(
             action=action,
             title="Open File",
-            permission=PermissionLevel.SAFE,
-            reason=ai_reason or "Open file with its default application.",
+            permission=dec.level,
+            reason=ai_reason or dec.reason,
             preview=path,
             raw_params=data,
-            executor=lambda _ok, p=path: open_file(p),
+            executor=lambda confirmed, p=path: open_file(p, confirmed=confirmed),
         )
 
     if action == "open_url":

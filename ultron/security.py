@@ -3,10 +3,11 @@
 Security authority is strictly enforced in Python code independently of any AI model.
 
 Permission tiers:
-- ``SAFE``: Read-only info, allowlisted desktop utilities, filename search. (Still prompts
-  when ``require_permission_always`` is enabled in Settings.)
+- ``SAFE``: Read-only info, allowlisted desktop utilities, filename search, and passive
+  document/media opens. (Still prompts when ``require_permission_always`` is enabled.)
 - ``CONFIRMATION_REQUIRED``: Allowlisted terminal diagnostics, custom apps, external URLs,
-  Markdown/text file creation or modification, folder creation, file copy/move. Always shows
+  active/unknown file opens, Markdown/text file creation or modification, folder creation,
+  file copy/move. Always shows
   exact action/command/content preview and waits for explicit user approval.
 - ``DENIED``: Credential theft, security bypass, surveillance, destructive ops, silent
   installs, reverse shells, exfiltration, sensitive files, or shell injection. Always blocked.
@@ -194,6 +195,27 @@ ALLOWED_TEXT_WRITE_EXTENSIONS: frozenset[str] = frozenset({
     ".md", ".markdown", ".txt",
 })
 
+# Local video formats that can be opened by the SAFE video-playback action.
+VIDEO_FILE_EXTENSIONS: frozenset[str] = frozenset({
+    ".mp4", ".mkv", ".mov", ".avi", ".webm", ".wmv", ".m4v", ".flv",
+})
+
+ACTIVE_LAUNCHABLE_EXTENSIONS: frozenset[str] = frozenset({
+    ".exe", ".msi", ".com", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jar",
+    ".lnk", ".url", ".website", ".hta", ".pif", ".reg", ".chm", ".scf", ".appref-ms",
+    ".appx", ".msix", ".desktop", ".sh", ".command", ".appimage", ".run",
+})
+
+# File types whose normal OS association is treated as content viewing for instant open.
+# Executable/script types, shortcuts, active web content, and unknown extensions are
+# deliberately excluded and must be opened only after explicit confirmation.
+SAFE_DEFAULT_OPEN_EXTENSIONS: frozenset[str] = frozenset({
+    ".md", ".markdown", ".mdown", ".mkd", ".rst", ".txt", ".text",
+    ".log", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg",
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".ico", ".heic", ".avif",
+    ".mp3", ".wav", ".ogg", ".flac", ".aac", ".m4a", ".wma",
+}) | VIDEO_FILE_EXTENSIONS
+
 # Sensitive directories/files blocked from unauthorized access checks
 _SENSITIVE_FILE_NAMES: frozenset[str] = frozenset({
     "login data",
@@ -234,6 +256,56 @@ def _is_sensitive_path(target: Path) -> bool:
     if "\\windows\\system32\\config" in joined_low:
         return True
     return False
+
+
+def evaluate_file_open(
+    path: str | Path,
+    *,
+    downloads_directory: str | Path | None = None,
+) -> SecurityDecision:
+    """Classify opening a file with its default OS application.
+
+    Known document/media formats are SAFE to open. Unknown types and active-content
+    formats require confirmation because a shell association may execute code or
+    trigger external behavior. Downloaded executables/scripts remain blocked.
+    """
+    target = Path(path).expanduser().resolve(strict=False)
+    if _is_sensitive_path(target):
+        return SecurityDecision(
+            level=PermissionLevel.DENIED,
+            reason=f"Access to sensitive credential/key path '{target.name}' is blocked by security policy.",
+            exact_command=f"open {target}",
+            category="sensitive_file",
+        )
+    if downloads_directory is not None and target.suffix.lower() in ACTIVE_LAUNCHABLE_EXTENSIONS:
+        downloads_root = Path(downloads_directory).expanduser().resolve(strict=False)
+        try:
+            in_downloads = target.is_relative_to(downloads_root)
+        except AttributeError:  # Python versions before Path.is_relative_to
+            in_downloads = downloads_root == target or downloads_root in target.parents
+        if in_downloads:
+            return SecurityDecision(
+                level=PermissionLevel.DENIED,
+                reason="ULTRON will not launch executables, scripts, or shortcuts from its Downloads folder.",
+                exact_command=f"open {target}",
+                category="downloaded_executable",
+            )
+    if target.suffix.lower() not in SAFE_DEFAULT_OPEN_EXTENSIONS:
+        return SecurityDecision(
+            level=PermissionLevel.CONFIRMATION_REQUIRED,
+            reason=(
+                f"Opening '{target.name}' with its default application may run active content. "
+                "Review the exact file and approve before opening it."
+            ),
+            exact_command=f"open {target}",
+            category="active_file_open",
+        )
+    return SecurityDecision(
+        level=PermissionLevel.SAFE,
+        reason=f"Open supported document/media file '{target.name}' with its default application.",
+        exact_command=f"open {target}",
+        category="safe_file_open",
+    )
 
 
 def evaluate_text_for_denial(text: str) -> SecurityDecision | None:

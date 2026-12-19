@@ -2877,7 +2877,8 @@ class UltronApp:
         if not entry:
             return
         try:
-            res = open_file(entry.path)
+            # This call is initiated by the user's explicit Open action in File Search.
+            res = open_file(entry.path, confirmed=True)
             self._file_status_lbl.configure(text=res.message, fg=COLORS["ok"] if res.ok else COLORS["err"])
         except ActionSecurityError as exc:
             messagebox.showwarning("Access Blocked", str(exc), parent=self.root)

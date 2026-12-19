@@ -8,6 +8,7 @@ AI-generated shell commands. Every recognized request maps to an explicit typed
 from __future__ import annotations
 
 import re
+import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -152,18 +153,14 @@ def parse_command(raw_text: str) -> CommandPlan:
         app_key = m_app_search.group(1).lower()
         query = m_app_search.group(2).strip().strip("\"'").rstrip(" .!?")
         if query:
+            search_url = f"https://www.google.com/search?q={urllib.parse.quote_plus(query)}"
             return CommandPlan(
                 raw_input=text,
                 intent="search_in_app",
                 permission=PermissionLevel.SAFE,
-                summary=(
-                    f"Open {app_key.title()} and enter '{query}' in its address/search field using the browser's configured search engine."
-                ),
-                exact_command=(
-                    f"Open {app_key.title()}, then use visible UI input to search for: {query} "
-                    "(using the browser's configured search engine; no direct search URL)."
-                ),
-                executor=lambda _confirmed, app=app_key: launch_builtin_app(app),
+                summary=f"Open {app_key.title()} and search Google for '{query}'.",
+                exact_command=search_url,
+                executor=lambda _confirmed, app=app_key, url=search_url: launch_builtin_app(app, url=url),
             )
 
     # 2.9 Power Actions: Settings deep pages, volume, media, cleanup, video, web search, desktop tools
