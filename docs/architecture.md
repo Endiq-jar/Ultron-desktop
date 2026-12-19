@@ -9,12 +9,12 @@ grows with you" - learning loop).
 ```
                      ┌────────────────────────────────────────────┐
                      │                 UI (server/static)         │
-                     │  vanilla HTML/CSS/JS chat - potato-PC safe  │
+                     │  chat + ⚙ Providers + 🖥 PC Control pages  │
                      └───────────────┬────────────────────────────┘
                                      │  REST + SSE (stdlib HTTP)
                      ┌───────────────▼────────────────────────────┐
                      │            server/httpd.py                  │
-                     │  /api/chat /api/config /api/skills ...      │
+                     │  /api/chat /api/providers* /api/pc* ...    │
                      └───────────────┬────────────────────────────┘
                                      │
         ┌────────────────────────────▼─────────────────────────────┐
@@ -24,25 +24,34 @@ grows with you" - learning loop).
         └───────┬──────────────────────────┬───────────────────────┘
                 │                          │
     ┌───────────▼──────────┐   ┌───────────▼───────────────────────┐
-    │  core/providers.py   │   │         core/tools.py             │
-    │ Gemini Groq OpenRouter│   │  35+ tools: shell, files, web,    │
-    │ Arena AI (+ mock)    │   │  browser, TaskBolt, slides, PC,   │
-    │ OpenAI-compat SSE    │   │  installs, code, docs, research,  │
-    └──────────────────────┘   │  footprint, skills, memory        │
-                               └───────────┬───────────────────────┘
-                                           │
-        ┌──────────────────────────────────▼───────────────────────┐
+    │   ai/ router layer   │   │         core/tools.py             │
+    │ AIProviderManager    │   │  50 tools: shell, files, web,      │
+    │ Gemini Groq OpenRouter│  │  browser, TaskBolt, slides,        │
+    │ NVIDIA NIM Arena mock│   │  installs, code, docs, research,   │
+    │ router failover      │   │  footprint, skills, memory,        │
+    │ health/quota/validator│  │  + 16 pc_*/task_* (permission gate)│
+    │ core/providers.py    │   └───────────┬───────────────────────┘
+    │  = compat shim       │               │
+    └──────────────────────┘   ┌──────────▼───────────────────────┐
+                               │          pc/  (control layer)     │
+                               │ controller permissions executor   │
+                               │ planner files apps mouse/keys     │
+                               │ windows powershell systemmon      │
+                               │ ocr vision history tools(gate)    │
+                               └──────────┬───────────────────────┘
+                                          │
+        ┌─────────────────────────────────▼────────────────────────┐
         │                  modules/  (capability layer)            │
         │  builder browser coder footprint installer reader       │
         │  research  slides  system_fix                            │
-        └──────────────────────────────────┬───────────────────────┘
-                                           │
-   ┌───────────────────┬───────────────────▼───────────────────────┐
+        └─────────────────────────────────┬────────────────────────┘
+                                          │
+   ┌───────────────────┬─────────────────▼─────────────────────────┐
    │ skills/ (store +  │              memory.py                    │
    │ learner reflect)  │        facts.jsonl + notes.md             │
-   └─────────┬─────────┴───────────────────┬───────────────────────┘
-             │                             │
-             └──────────►  UData/  ◄───────┘
+   └─────────┬─────────┴─────────────────┬─────────────────────────┘
+             │                           │
+             └──────────►  UData/  ◄─────┘
               all runtime files, sorted folders
 ```
 
@@ -67,16 +76,24 @@ grows with you" - learning loop).
 4. Next run's system prompt includes both indexes - the agent starts
    each task knowing what it already learned.
 
-### Providers
-All four providers speak OpenAI-compatible chat completions with
-streaming + tool calls:
+### Providers & routing
+Five providers speak OpenAI-compatible chat completions with streaming +
+tool calls (see [`docs/providers.md`](docs/providers.md)):
 
 | Provider | Base URL | Default model |
 |----------|----------|---------------|
 | Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.5-flash` |
 | Groq | `https://api.groq.com/openai/v1` | `llama-3.3-70b-versatile` |
-| OpenRouter | `https://openrouter.ai/api/v1` | `openrouter/auto` |
+| OpenRouter | `https://openrouter.ai/api/v1` | `meta-llama/llama-3.3-70b-instruct:free` |
+| NVIDIA NIM | `https://integrate.api.nvidia.com/v1` | `nvidia/llama-3.3-nemotron-super-49b-v1` |
 | Arena AI | `https://api.arena.ai/v1` | `arena-auto` |
+
+`ai/manager.py` (`get_manager()`) routes each request by task type
+(chat→Groq, reasoning/planning→Gemini, repo analysis→Arena, experiments→
+NIM), monitors health/latency/tokens/quota, and fails over within a
+bounded attempt count — context preserved, no silent paid switches.
+`core/providers.py` stays as the backward-compatible facade
+(`chat_stream`/`chat_once` signatures unchanged).
 
 Keys are stored only in `UData/config.json` (or env vars); the UI only
 ever receives masked values. A `mock` provider powers offline tests.
@@ -90,4 +107,12 @@ ever receives masked values. A `mock` provider powers offline tests.
   `safety.auto_confirm_installs`.
 - Digital footprint: scans are read-only; removals are prepared and only
   submitted after explicit confirmation.
+- **PC actions**: three permission levels (automatic / approval /
+  restricted) — level 3 (credentials, disabling security) always denied;
+  every action recorded in `UData/logs/actions.jsonl` (redacted);
+  emergency stop freezes `pc_*` instantly; elevation = real UAC only.
+  See [`docs/pc-control.md`](docs/pc-control.md).
+- **Secrets**: API keys optionally Fernet-encrypted on disk
+  (`security.py`), 0600 config file, `redact()` in all logs; keys are
+  only ever sent to their own provider endpoint.
 - Everything logged under `UData/logs/`.

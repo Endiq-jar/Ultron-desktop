@@ -1,0 +1,92 @@
+# Providers & intelligent routing
+
+UltronCLI runs five providers behind one facade — `ultroncli.ai.manager.AIProviderManager`
+(`get_manager()`). Providers are independent OpenAI-compatible clients; the
+router decides which one answers each request.
+
+| Provider | Role | Base URL | Default model |
+|----------|------|----------|---------------|
+| **Gemini** | primary intelligence: reasoning, planning, coding, vision, tool selection | `generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.5-flash` |
+| **Groq** | everyday low-latency chat, transcription | `api.groq.com/openai/v1` | `llama-3.3-70b-versatile` |
+| **OpenRouter** | alternative models + failover, free models preferred | `openrouter.ai/api/v1` | `meta-llama/llama-3.3-70b-instruct:free` |
+| **NVIDIA NIM** | Nemotron / specialized / vision experiments, hosted or self-hosted (no local GPU needed) | `integrate.api.nvidia.com/v1` | `nvidia/llama-3.3-nemotron-super-49b-v1` |
+| **Arena AI** | advanced coding, repo analysis, refactoring | `api.arena.ai/v1` | `arena-auto` |
+| *mock* | offline tests / `ULTRON_MOCK=1` | — | `mock-1` |
+
+## Routing
+
+`ultroncli/ai/router.py` classifies each request (task type + complexity
+1–5) and picks a provider from the preference table
+(`routing.preferences` in config):
+
+```
+conversation, code_explanation, transcription → groq
+reasoning, planning, debugging, vision, tool_selection, agent → gemini
+coding, repo_analysis → arena
+experiment → nvidia
+alternative, fallback → openrouter
+```
+
+- **Manual override**: pass an explicit provider (Settings "default
+  provider" is *not* a pin — it only seeds auto-routing; pinning happens
+  when the user picks a provider per chat). An explicit pin never
+  silently switches providers.
+- **Failover** (`ai/failover.py`): on HTTP 5xx, rate limit, timeout,
+  invalid/empty output or quota exhaustion the router walks the
+  candidate list — bounded by `routing.max_failover_attempts` (default
+  3), never infinite retries, never drops the conversation context, and
+  never switches to a paid model when `prefer_free_models` is on.
+- **Health & quota** (`ai/health.py`): per-provider latency, error
+  counts, consecutive errors, circuit-breaker; daily token budget
+  (`routing.daily_token_budget`, 0 = unlimited) and per-provider quota
+  windows. Usage events (`usage`) stream to the UI.
+- **Parallel compare** (`ai/parallel.py`, opt-in
+  `routing.parallel_enabled`): two providers answer the same prompt, a
+  validator + Jaccard comparison picks the better answer.
+- **Validator** (`ai/validator.py`): tool-call schema check, JSON
+  parse check for `json_mode`, non-empty text check — invalid output
+  counts as a failure and triggers failover.
+- **Model capability registry** (`ai/registry.py`): known static model
+  list + live `/models` cache, streaming/tool/vision/free capability
+  flags.
+
+## UI — Providers page (⚙ Providers)
+
+Connection status cards per provider, API key entry (masked), model +
+base URL editor, default provider, test button, auto-routing /
+failover / free-model toggles, budget, parallel options, health table
+(latency, tokens, errors) and the provider error log.
+
+## HTTP API
+
+| Method | Path | Body | Purpose |
+|--------|------|------|---------|
+| GET | `/api/providers` | — | status payload: providers, routing, security |
+| POST | `/api/providers/test` | `{name}` | live health check of one provider |
+| POST | `/api/providers/config` | `{name, api_key?, model?, base_url?, default?, clear_key?}` | save one provider (key encrypted when `cryptography` present) |
+| POST | `/api/routing/config` | routing fields | update routing prefs |
+
+## Config keys (`UData/config.json`)
+
+```jsonc
+"provider": "gemini",              // default/auto seed
+"providers": { "gemini": {"api_key","base_url","model"}, ... },
+"routing": {
+  "enabled": true, "auto_failover": true, "max_failover_attempts": 3,
+  "timeout_seconds": 90, "prefer_free_models": true,
+  "daily_token_budget": 500000,    // 0 = unlimited
+  "parallel_enabled": false, "parallel_providers": ["gemini","groq","openrouter"],
+  "fallback_order": ["openrouter","gemini"], "preferences": {}
+}
+```
+
+Keys also come from env vars (see `.env.example`); values in
+`UData/config.json` are stored 0600 and encrypted (`enc:v1:` Fernet) when
+the `cryptography` package is installed — the UI never receives them,
+only masks (`api_key_set`, `api_key_hint`).
+
+## Errors are honest
+
+No key → "No API key configured for groq." · no network → the real
+URLError/timeout text · rate limited → the provider's own message.
+Nothing is faked: a provider that is unavailable says so.

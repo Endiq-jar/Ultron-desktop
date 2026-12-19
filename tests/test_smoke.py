@@ -14,8 +14,8 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-# isolate UData before importing the app
-_TMP = tempfile.mkdtemp(prefix="ultron-test-")
+# isolate UData before importing the app (shared across test modules)
+_TMP = os.environ.get("ULTRON_UDATA") or tempfile.mkdtemp(prefix="ultron-test-")
 os.environ["ULTRON_UDATA"] = _TMP
 os.environ["ULTRON_MOCK"] = "1"
 

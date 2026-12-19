@@ -62,12 +62,14 @@ ENV_KEY_MAP = {
     "GEMINI_API_KEY": ("gemini", "api_key"),
     "GROQ_API_KEY": ("groq", "api_key"),
     "OPENROUTER_API_KEY": ("openrouter", "api_key"),
+    "NVIDIA_NIM_API_KEY": ("nvidia", "api_key"),
+    "NVIDIA_API_KEY": ("nvidia", "api_key"),
     "ARENA_API_KEY": ("arena", "api_key"),
     "ULTRON_PROVIDER": (None, "provider"),
 }
 
 DEFAULTS: Dict[str, Any] = {
-    "provider": "gemini",          # gemini | groq | openrouter | arena | mock
+    "provider": "gemini",          # gemini | groq | openrouter | nvidia | arena | mock
     "providers": {
         "gemini": {
             "label": "Google Gemini",
@@ -85,7 +87,13 @@ DEFAULTS: Dict[str, Any] = {
             "label": "OpenRouter",
             "base_url": "https://openrouter.ai/api/v1",
             "api_key": "",
-            "model": "openrouter/auto",
+            "model": "meta-llama/llama-3.3-70b-instruct:free",
+        },
+        "nvidia": {
+            "label": "NVIDIA NIM",
+            "base_url": "https://integrate.api.nvidia.com/v1",
+            "api_key": "",
+            "model": "nvidia/llama-3.3-nemotron-super-49b-v1",
         },
         "arena": {
             "label": "Arena AI",
@@ -99,6 +107,37 @@ DEFAULTS: Dict[str, Any] = {
             "api_key": "mock",
             "model": "mock-1",
         },
+    },
+    # ---- intelligent routing (Part 2) ----
+    "routing": {
+        "enabled": True,              # task-based provider selection
+        "auto_failover": True,        # switch provider on error/timeout
+        "max_failover_attempts": 3,   # distinct providers per request
+        "timeout_seconds": 90,
+        "prefer_free_models": True,   # OpenRouter free models only when auto
+        "daily_token_budget": 500000, # cost protection (0 = unlimited)
+        "parallel_enabled": False,    # optional multi-provider comparison
+        "parallel_providers": ["gemini", "groq", "openrouter"],
+        "fallback_order": ["openrouter", "gemini"],
+        "preferences": {},            # override DEFAULT_PREFERENCES per type
+    },
+    # ---- Windows PC control (Parts 3-12) ----
+    "pc": {
+        "enabled": True,              # master switch for PC automation
+        "require_approval_level": 2,  # actions >= this level need confirm
+        "auto_approve_level1": True,
+        "emergency_stop": False,      # UI can flip this instantly
+        "browser_enabled": True,
+        "vision": {"enabled": True, "ocr": "auto",   # auto|pytesseract|none
+                    "capture_engine": "auto"},        # auto|mss|pil
+        "allow_app_close": True,
+        "powershell_timeout": 120,
+    },
+    # ---- security (Part 12) ----
+    "security": {
+        "encrypt_keys": "auto",       # auto | true | false (Fernet if available)
+        "log_commands": True,
+        "redact_secrets_in_logs": True,
     },
     "server": {"host": "0.0.0.0", "port": 8787, "open_browser": False},
     "agent": {
@@ -184,20 +223,37 @@ def load_config() -> Dict[str, Any]:
             cfg[field] = val
         else:
             cfg.setdefault("providers", {}).setdefault(prov, {})[field] = val
+    # decrypt secrets stored at rest (security.py)
+    try:
+        from ultroncli.security import decrypt_config
+        cfg = decrypt_config(cfg)
+    except Exception:
+        pass
     _cache = cfg
     return cfg
 
 
 def save_config(cfg: Dict[str, Any]) -> None:
-    """Persist user settings to UData/config.json (API keys stay local)."""
+    """Persist user settings to UData/config.json (API keys stay local,
+    encrypted at rest when `cryptography` is available)."""
     global _cache
     ensure_udata()
+    # in-memory cache keeps plaintext for runtime use
+    _cache = cfg
+    try:
+        from ultroncli.security import encrypt_config, harden_config_file
+        to_disk = encrypt_config(cfg)
+    except Exception:
+        to_disk, harden_config_file = cfg, (lambda: None)
     cpath = config_path()
     tmp = cpath.with_suffix(".tmp")
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(cfg, fh, indent=2, ensure_ascii=False)
+        json.dump(to_disk, fh, indent=2, ensure_ascii=False)
     os.replace(tmp, cpath)
-    _cache = cfg
+    try:
+        harden_config_file()
+    except Exception:
+        pass
 
 
 def get_config() -> Dict[str, Any]:

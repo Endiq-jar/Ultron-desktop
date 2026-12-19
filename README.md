@@ -38,7 +38,12 @@ things"), and
 | 📄 | **Read & analyze files** | Contracts, spreadsheets, reports, PDFs, DOCX, images — extracts what matters and answers questions. |
 | 🔍 | **Search & research** | Web search (DuckDuckGo → Wikipedia fallback), reads pages, writes sourced reports to `UData/research/`. |
 | 🗣️ | **Normal chat UI** | Plain, dark, fast chat UI built with vanilla HTML/CSS/JS — no frameworks, runs on a potato PC. |
-| 🔑 | **Your keys, your machine** | Gemini, Groq, OpenRouter and Arena AI — paste your keys in the app; they never leave `UData/config.json`. |
+| 🔑 | **Your keys, your machine** | All five providers — paste your keys in the **Providers** page; they never leave `UData/config.json` (UI shows masks only). |
+| 🧭 | **5-provider AI router** | Gemini, Groq, OpenRouter, NVIDIA NIM and Arena AI behind one `AIProviderManager`: task-type routing (chat→Groq, reasoning→Gemini, repo analysis→Arena, experiments→NIM), health monitoring, quota/token budgets, bounded automatic failover, manual provider pinning, optional parallel compare. Never silently switches to paid models. |
+| 🖥️ | **Real PC control** | Mouse, keyboard, clipboard, screenshots, window management, app open/close/install, file CRUD + search + zip, PowerShell/CMD with a command guard, system monitoring — every action permission-checked and logged. |
+| 📋 | **Autonomous task planner** | Breaks instructions into verified steps with dependencies, risk levels, approval checkpoints, retries, progress and full history. Never claims success without verifying. |
+| 🛡️ | **3-level security** | automatic / approval-required / restricted. Level-3 actions (credentials, disabling security) are always denied; privileged ops trigger a real UAC prompt; secrets are redacted from logs; API keys can be Fernet-encrypted on disk. |
+| 🖼️ | **Screen vision** | Captures the desktop, OCRs it locally (tesseract/WinRT when present), asks Gemini/NIM for vision when configured, and verifies that actions actually changed the screen. |
 | 🏗️ | **Windows autobuild** | GitHub Actions builds all three targets: **x64, x86, x32** — single-file exes + portable zip. |
 
 ---
@@ -53,8 +58,9 @@ cd Ultron-desktop
 python -m ultroncli            # starts the chat UI at http://0.0.0.0:8787
 ```
 
-Open the UI → **⚙ Settings** → pick a provider → paste your API key →
-**Save** → start talking.
+Open the UI → **⚙ Providers** → pick a provider → paste your API key →
+**Save** → start talking. **🖥 PC Control** shows permission levels,
+pending approvals, action history and the emergency-stop button.
 
 Optional extras:
 
@@ -84,10 +90,17 @@ ultroncli build --arch all      # Windows: x64 + x86 + x32
 | Google Gemini | `generativelanguage.googleapis.com/.../openai` | `gemini-2.5-flash` | [aistudio.google.com](https://aistudio.google.com/apikey) |
 | Groq | `api.groq.com/openai/v1` | `llama-3.3-70b-versatile` | [console.groq.com](https://console.groq.com/keys) |
 | OpenRouter | `openrouter.ai/api/v1` | `openrouter/auto` | [openrouter.ai](https://openrouter.ai/keys) |
+| NVIDIA NIM | `integrate.api.nvidia.com/v1` | `nvidia/llama-3.3-nemotron-super-49b-v1` | [build.nvidia.com](https://build.nvidia.com) (hosted; self-hosted endpoints supported) |
 | Arena AI | `api.arena.ai/v1` | `arena-auto` | [platform.arena.ai](https://platform.arena.ai) |
 
-All four are OpenAI-compatible (streaming + tool calls), so you can switch
-any time — or set keys as env vars (`.env.example`).
+All five are OpenAI-compatible (streaming + tool calls). The built-in
+**router** picks the provider per task type (chat→Groq, reasoning and
+planning→Gemini, advanced coding/repo analysis→Arena, experiments→NIM,
+failover→OpenRouter/Gemini), tracks health/latency/tokens/quota, and fails
+over automatically on errors, rate limits, timeouts or invalid output —
+never silently switching to a paid model. Manage everything in
+**⚙ Providers** in the UI (status, keys, models, default provider,
+routing toggles, health, error log). Details: [`docs/providers.md`](docs/providers.md).
 
 ---
 
@@ -111,8 +124,9 @@ UData/
 ├── research/          ← research reports
 ├── footprint/         ← digital footprint scans & removal tracker
 ├── inbox/             ← files you drop in to read
-├── logs/              ← agent / shell / learning logs
-└── cache/             ← scratch (delete any time)
+├── logs/              ← agent / shell / learning + action history (actions.jsonl)
+├── system/            ← diagnostics, task plans & execution state (system/tasks/)
+└── cache/             ← scratch, approvals queue, emergency-stop flag (delete any time)
 ```
 
 Runtime content is git-ignored; only the structure README is committed.
@@ -175,8 +189,8 @@ protection, install confirmation — all on by default.
 ## Development
 
 ```bash
-python -m unittest discover -s tests -v   # 22 offline tests, no network
-python -m ultroncli --port 8787           # dev server
+python -m unittest discover -s tests -v   # 106 offline tests, no network
+python -m ultroncli chat                  # dev server (http://0.0.0.0:8787)
 ULTRON_MOCK=1 python -m ultroncli run "test task"   # offline agent loop
 ```
 
@@ -186,12 +200,19 @@ Project layout:
 ultroncli/
 ├── cli.py               # chat / run / doctor / skills / config / build
 ├── config.py            # UData layout + config precedence
-├── core/                # agent loop, providers, tools, prompts
+├── security.py          # API-key encryption (Fernet) + secret redaction
+├── core/                # agent loop, providers (compat shim), tools, prompts
+├── ai/                  # AIProviderManager, 5 providers, router, failover,
+│                        # health/quota/token trackers, validator, registry
+├── pc/                  # controller, permissions, executor+approvals,
+│                        # planner, files, apps, mouse/keyboard, windows,
+│                        # powershell, system monitor, OCR/vision, history
 ├── skills/              # skill store + reflection learner
 ├── memory.py            # durable facts
 ├── modules/             # builder, browser, slides, system_fix,
 │                        # installer, coder, reader, research, footprint
 └── server/              # stdlib HTTP + SSE API, static chat UI
+                         # (Providers page + PC Control page included)
 ```
 
 ## License

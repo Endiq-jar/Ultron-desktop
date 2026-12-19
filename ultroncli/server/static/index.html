@@ -19,6 +19,8 @@
     <button id="btn-new" class="new-chat">+ New chat</button>
     <div id="chat-list" class="chat-list"></div>
     <div class="side-foot">
+      <button id="btn-providers">&#129302; Providers <span id="prov-dots"></span></button>
+      <button id="btn-pc">&#128421; PC Control</button>
       <button id="btn-skills">&#129517; Skills <span id="skill-count"></span></button>
       <button id="btn-settings">&#9881; Settings</button>
       <div id="status-line">loading&hellip;</div>
@@ -99,6 +101,96 @@
         <button id="btn-save" class="primary">Save settings</button>
       </div>
       <div id="save-result" class="muted"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ======================= PROVIDERS MODAL ======================= -->
+<div id="modal-providers" class="modal hidden">
+  <div class="modal-box wide">
+    <div class="modal-head"><h2>AI Provider Management</h2>
+      <button class="x" data-close>&times;</button></div>
+    <div class="modal-body">
+      <div class="prov-grid" id="prov-cards"></div>
+
+      <div class="prov-editor" id="prov-editor">
+        <h3 id="prov-edit-title">Provider</h3>
+        <label>API key <span class="muted">(encrypted at rest, never sent to the UI in full)</span>
+          <input type="password" id="prov-key" placeholder="paste key&hellip;" autocomplete="off">
+        </label>
+        <label>Model
+          <input type="text" id="prov-model" list="prov-model-list" placeholder="model id">
+          <datalist id="prov-model-list"></datalist>
+        </label>
+        <label>Base URL <span class="muted">(advanced / self-hosted NIM)</span>
+          <input type="text" id="prov-base" placeholder="https://...">
+        </label>
+        <div class="row">
+          <button id="prov-test" class="ghost">Test connection</button>
+          <button id="prov-default" class="ghost">Set as default</button>
+          <button id="prov-save" class="primary">Save provider</button>
+          <span id="prov-msg" class="muted"></span>
+        </div>
+      </div>
+
+      <h3>Intelligent routing</h3>
+      <label class="check"><input type="checkbox" id="rt-enabled">
+        Automatic task-based provider selection</label>
+      <label class="check"><input type="checkbox" id="rt-failover">
+        Automatic failover on error / rate limit / timeout</label>
+      <label class="check"><input type="checkbox" id="rt-free">
+        Prefer free models (never silently use paid OpenRouter models)</label>
+      <label class="check"><input type="checkbox" id="rt-parallel">
+        Parallel AI execution for hard tasks (optional, quota-aware)</label>
+      <div class="row">
+        <label class="inline">Failover attempts
+          <input type="number" id="rt-attempts" min="1" max="5" style="width:70px"></label>
+        <label class="inline">Daily token budget (0 = unlimited)
+          <input type="number" id="rt-budget" min="0" step="10000" style="width:120px"></label>
+        <button id="rt-save" class="ghost">Save routing</button>
+        <span id="rt-msg" class="muted"></span>
+      </div>
+
+      <h3>Health &amp; telemetry</h3>
+      <div id="prov-health" class="health-table">loading&hellip;</div>
+
+      <h3>Recent provider errors</h3>
+      <div id="prov-errors" class="health-table muted">none</div>
+    </div>
+  </div>
+</div>
+
+<!-- ======================= PC CONTROL MODAL ======================= -->
+<div id="modal-pc" class="modal hidden">
+  <div class="modal-box wide">
+    <div class="modal-head"><h2>PC Automation</h2>
+      <button class="x" data-close>&times;</button></div>
+    <div class="modal-body">
+      <div class="row" style="margin-top:0">
+        <label class="check"><input type="checkbox" id="pc-enabled">
+          Enable PC control</label>
+        <label class="inline">Approval level
+          <select id="pc-approval">
+            <option value="1">1 - everything automatic</option>
+            <option value="2">2 - approve risky actions (recommended)</option>
+          </select></label>
+        <button id="pc-save" class="ghost">Save</button>
+        <button id="pc-emergency" class="stop">■ Emergency stop</button>
+        <button id="pc-clear" class="ghost">Clear stop</button>
+        <span id="pc-msg" class="muted"></span>
+      </div>
+
+      <h3>Automation status</h3>
+      <div id="pc-status-box" class="health-table">loading&hellip;</div>
+
+      <h3>Capabilities</h3>
+      <div id="pc-caps" class="health-table">loading&hellip;</div>
+
+      <h3>Pending approvals <span id="pc-appr-count"></span></h3>
+      <div id="pc-approvals" class="health-table muted">none</div>
+
+      <h3>Action history</h3>
+      <div id="pc-history" class="health-table muted">loading&hellip;</div>
     </div>
   </div>
 </div>

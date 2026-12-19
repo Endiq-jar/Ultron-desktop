@@ -104,7 +104,22 @@ class UltronHandler(BaseHTTPRequestHandler):
                 from ultroncli.modules import builder
                 return self._json({"builds": builder.list_builds()})
             if path == "/api/providers":
-                return self._json({"providers": providers.describe_providers()})
+                return self._json(_providers_status())
+            if path == "/api/pc/status":
+                from ultroncli.pc.controller import get_controller
+                return self._json(get_controller().status())
+            if path == "/api/pc/history":
+                qs = parse_qs(parsed.query)
+                limit = int((qs.get("limit") or ["20"])[0])
+                view = (qs.get("view") or ["actions"])[0]
+                from ultroncli.pc.history import ActionHistory
+                h = ActionHistory()
+                if view == "stats":
+                    return self._json({"ok": True, "stats": h.stats()})
+                return self._json({"ok": True, "actions": h.tail(limit)})
+            if path == "/api/pc/approvals":
+                from ultroncli.pc.executor import ApprovalHub
+                return self._json({"pending": ApprovalHub().pending()})
             return self._serve_static(path)
         except BrokenPipeError:
             pass
@@ -128,6 +143,29 @@ class UltronHandler(BaseHTTPRequestHandler):
                 data = self._read_json()
                 name = data.get("provider") or get_config().get("provider", "gemini")
                 return self._json(providers.test_provider(name))
+            if path == "/api/providers/test":
+                data = self._read_json()
+                from ultroncli.ai.manager import get_manager
+                return self._json(get_manager(refresh=True).test_provider(
+                    str(data.get("name") or data.get("provider") or "")))
+            if path == "/api/providers/config":
+                return self._json(_save_provider_config(self._read_json()))
+            if path == "/api/routing/config":
+                return self._json(_routing_config(self._read_json()))
+            if path == "/api/pc/config":
+                return self._json(_pc_config(self._read_json()))
+            if path == "/api/pc/stop":
+                data = self._read_json()
+                from ultroncli.pc.controller import get_controller
+                raw = str(data.get("action") or data.get("op") or "set")
+                on = raw in ("set", "on", "true", "emergency_stop", "stop")
+                get_controller().set_emergency(on)
+                return self._json({"ok": True, "emergency_stop": on})
+            if path == "/api/pc/approve":
+                data = self._read_json()
+                from ultroncli.pc.executor import decide_approval
+                return self._json(decide_approval(
+                    str(data.get("id", "")), bool(data.get("approve"))))
             if path == "/api/upload":
                 return self._upload(parsed)
             if path == "/api/stop":
@@ -254,6 +292,73 @@ class UltronHandler(BaseHTTPRequestHandler):
 
 
 # ------------------------------------------------------------------ helpers
+def _providers_status() -> Dict[str, Any]:
+    """Full provider management payload (Part 14 Providers page)."""
+    from ultroncli.ai.manager import get_manager
+    from ultroncli.security import security_status
+    mgr = get_manager(refresh=True)
+    out = mgr.status()
+    out["security"] = security_status()
+    return out
+
+
+def _save_provider_config(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Update one provider's key/model/base_url/default + refresh manager."""
+    name = str(data.get("name", ""))
+    cfg = load_config()
+    if name not in cfg.get("providers", {}):
+        return {"ok": False, "error": f"unknown provider '{name}'"}
+    prov = cfg["providers"][name]
+    for field in ("model", "base_url", "api_key"):
+        if data.get(field) is not None and str(data.get(field)) != "":
+            prov[field] = str(data[field])
+        elif field == "api_key" and data.get("clear_key"):
+            prov["api_key"] = ""
+    if data.get("default"):
+        cfg["provider"] = name
+    save_config(cfg)
+    from ultroncli.ai.manager import get_manager
+    get_manager(refresh=True)
+    return {"ok": True, "config": masked_config(cfg),
+            "message": f"{name} updated"}
+
+
+def _routing_config(data: Dict[str, Any]) -> Dict[str, Any]:
+    cfg = load_config()
+    routing = cfg.setdefault("routing", {})
+    allowed = {"enabled", "auto_failover", "max_failover_attempts",
+               "timeout_seconds", "prefer_free_models", "daily_token_budget",
+               "parallel_enabled", "parallel_providers", "fallback_order",
+               "preferences"}
+    for k, v in (data or {}).items():
+        if k in allowed:
+            routing[k] = v
+    save_config(cfg)
+    from ultroncli.ai.manager import get_manager
+    get_manager(refresh=True)
+    return {"ok": True, "routing": cfg["routing"]}
+
+
+def _pc_config(data: Dict[str, Any]) -> Dict[str, Any]:
+    cfg = load_config()
+    pc = cfg.setdefault("pc", {})
+    allowed = {"enabled", "require_approval_level", "auto_approve_level1",
+               "browser_enabled", "allow_app_close", "powershell_timeout"}
+    for k, v in (data or {}).items():
+        if k in allowed:
+            pc[k] = v
+        elif k == "vision" and isinstance(v, dict):
+            pc.setdefault("vision", {}).update(v)
+    if "emergency_stop" in data:
+        from ultroncli.pc.permissions import set_emergency_stop
+        set_emergency_stop(bool(data["emergency_stop"]))
+        pc["emergency_stop"] = bool(data["emergency_stop"])
+    save_config(cfg)
+    from ultroncli.pc.controller import get_controller
+    get_controller(refresh=True)
+    return {"ok": True, "pc": cfg["pc"]}
+
+
 def os_path_safe(rel: str) -> Optional[str]:
     parts = []
     for seg in rel.split("/"):

@@ -560,6 +560,23 @@ TOOLS: List[Tool] = [
 ]
 
 
+def _register_pc_tools() -> None:
+    """Attach the PC automation tool set (ultroncli.pc) to the registry."""
+    try:
+        from ultroncli.pc.tools import PC_TOOLS
+    except Exception:
+        return
+    existing = {t.name for t in TOOLS}
+    for spec in PC_TOOLS:
+        if spec["name"] in existing:
+            continue
+        TOOLS.append(Tool(spec["name"], spec["description"],
+                          spec["parameters"], spec["handler"]))
+
+
+_register_pc_tools()
+
+
 def tool_schemas() -> List[Dict[str, Any]]:
     return [t.schema() for t in TOOLS]
 

@@ -1,0 +1,359 @@
+"""Provider base layer for UltronCLI's multi-AI intelligence system.
+
+Every provider speaks HTTP with a real API; nothing here fabricates
+responses. OpenAI-compatible providers share ``OpenAICompatProvider``;
+capabilities are declared per provider so the router only sends work to
+models that can actually handle it (tools, vision, free tier, ...).
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from typing import Any, Dict, Iterator, List, Optional
+
+# Capabilities
+CAP_TOOLS = "tools"          # function / tool calling
+CAP_VISION = "vision"        # image understanding
+CAP_STREAM = "stream"        # SSE streaming
+CAP_FREE = "free_models"     # offers free-tier models
+CAP_TRANSCRIBE = "transcribe"  # speech-to-text capable models
+
+
+class ProviderError(RuntimeError):
+    """A provider rejected a request, timed out or is misconfigured."""
+
+    def __init__(self, message: str, provider: str = "", status: int = 0,
+                 retryable: bool = False):
+        super().__init__(message)
+        self.provider = provider
+        self.status = status
+        self.retryable = retryable
+
+
+@dataclass
+class Usage:
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+
+    @classmethod
+    def from_api(cls, data: Optional[Dict[str, Any]]) -> "Usage":
+        u = (data or {}).get("usage") or {}
+        return cls(
+            prompt_tokens=int(u.get("prompt_tokens") or 0),
+            completion_tokens=int(u.get("completion_tokens") or 0),
+            total_tokens=int(u.get("total_tokens") or
+                            ((u.get("prompt_tokens") or 0) +
+                             (u.get("completion_tokens") or 0))),
+        )
+
+    def to_dict(self) -> Dict[str, int]:
+        return {"prompt_tokens": self.prompt_tokens,
+                "completion_tokens": self.completion_tokens,
+                "total_tokens": self.total_tokens}
+
+
+@dataclass
+class CompletionResult:
+    """One complete (non-streaming) chat result."""
+    text: str
+    provider: str
+    model: str
+    tool_calls: List[Dict[str, Any]] = field(default_factory=list)
+    finish: str = ""
+    usage: Usage = field(default_factory=Usage)
+    latency_ms: int = 0
+    raw: Dict[str, Any] = field(default_factory=dict)
+
+
+class ProviderBase:
+    """Interface every provider implements."""
+
+    name: str = ""
+    label: str = ""
+    default_base_url: str = ""
+    default_model: str = ""
+    capabilities: set = set()
+
+    def __init__(self, api_key: str = "", base_url: str = "",
+                 model: str = "", cfg: Optional[Dict[str, Any]] = None):
+        self.api_key = api_key or ""
+        self.base_url = (base_url or self.default_base_url).rstrip("/")
+        self.model = model or self.default_model
+        self.cfg = cfg or {}
+
+    # -- helpers ----------------------------------------------------------
+    @property
+    def configured(self) -> bool:
+        return bool(self.api_key or self.name == "mock")
+
+    def endpoint(self, path: str = "/chat/completions") -> str:
+        if not self.base_url:
+            raise ProviderError(f"Provider '{self.name}' has no base_url "
+                                f"configured.", provider=self.name)
+        return self.base_url + path
+
+    def headers(self) -> Dict[str, str]:
+        h = {"Content-Type": "application/json"}
+        if self.api_key and self.name != "mock":
+            h["Authorization"] = f"Bearer {self.api_key}"
+        return h
+
+    # -- API --------------------------------------------------------------
+    def chat(self, messages: List[Dict[str, Any]],
+             tools: Optional[List[Dict[str, Any]]] = None,
+             model: Optional[str] = None, max_tokens: int = 4096,
+             temperature: float = 0.4, json_mode: bool = False,
+             timeout: float = 120.0) -> CompletionResult:
+        """Blocking completion. Raises ProviderError on failure."""
+        raise NotImplementedError
+
+    def stream(self, messages: List[Dict[str, Any]],
+               tools: Optional[List[Dict[str, Any]]] = None,
+               model: Optional[str] = None, max_tokens: int = 4096,
+               temperature: float = 0.4,
+               timeout: float = 180.0) -> Iterator[Dict[str, Any]]:
+        """Yield delta/end/error events (same shape the agent loop uses)."""
+        raise NotImplementedError
+
+    def list_models(self, timeout: float = 15.0) -> List[Dict[str, Any]]:
+        """GET {base}/models - real model list from the provider."""
+        try:
+            data = self._get_json("/models", timeout=timeout)
+        except ProviderError:
+            return []
+        out = []
+        for m in data.get("data", []) if isinstance(data, dict) else []:
+            if isinstance(m, dict) and m.get("id"):
+                out.append({"id": m["id"], "owned_by": m.get("owned_by", "")})
+        return out
+
+    def health_check(self, timeout: float = 15.0) -> Dict[str, Any]:
+        """Real ping: tiny completion (or /models when no key)."""
+        t0 = time.time()
+        try:
+            if not self.configured:
+                return {"ok": False, "provider": self.name,
+                        "latency_ms": 0,
+                        "error": "No API key configured."}
+            self.chat([{"role": "user", "content": "ping"}],
+                      max_tokens=8, temperature=0, timeout=timeout)
+            return {"ok": True, "provider": self.name,
+                    "latency_ms": int((time.time() - t0) * 1000), "error": ""}
+        except ProviderError as e:
+            return {"ok": False, "provider": self.name,
+                    "latency_ms": int((time.time() - t0) * 1000),
+                    "error": str(e)}
+
+    # -- HTTP -------------------------------------------------------------
+    def _request(self, path: str, payload: Dict[str, Any],
+                 timeout: float = 120.0, stream: bool = False):
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(self.endpoint(path), data=body,
+                                     headers=self.headers(), method="POST")
+        try:
+            return urllib.request.urlopen(req, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            detail = _http_detail(e)
+            retryable = e.code in (408, 429, 500, 502, 503, 504, 529)
+            raise ProviderError(f"HTTP {e.code}: {detail}", provider=self.name,
+                                status=e.code, retryable=retryable) from e
+        except urllib.error.URLError as e:
+            raise ProviderError(f"Network error: {e.reason}",
+                                provider=self.name, retryable=True) from e
+        except TimeoutError as e:
+            raise ProviderError(f"Timeout after {timeout}s",
+                                provider=self.name, retryable=True) from e
+
+    def _get_json(self, path: str, timeout: float = 15.0) -> Dict[str, Any]:
+        req = urllib.request.Request(self.endpoint(path), headers=self.headers())
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8", "replace"))
+        except urllib.error.HTTPError as e:
+            raise ProviderError(f"HTTP {e.code}: {_http_detail(e)}",
+                                provider=self.name, status=e.code) from e
+        except (urllib.error.URLError, TimeoutError) as e:
+            raise ProviderError(f"Network error: {e}",
+                                provider=self.name, retryable=True) from e
+
+    def _post_json(self, path: str, payload: Dict[str, Any],
+                   timeout: float = 120.0) -> Dict[str, Any]:
+        with self._request(path, payload, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+        try:
+            return json.loads(raw)
+        except Exception as e:
+            # gateway returned non-JSON (HTML error page, truncation, ...)
+            head = raw[:200].replace("\n", " ")
+            raise ProviderError(
+                f"Malformed JSON response ({e}): {head}",
+                provider=self.name, retryable=True) from e
+
+
+def _http_detail(err: urllib.error.HTTPError) -> str:
+    try:
+        raw = err.read().decode("utf-8", "replace")
+        try:
+            parsed = json.loads(raw)
+            for k in ("error", "message"):
+                if isinstance(parsed.get(k), dict) and parsed[k].get("message"):
+                    return parsed[k]["message"][:500]
+                if isinstance(parsed.get(k), str):
+                    return parsed[k][:500]
+            if isinstance(parsed.get("message"), str):
+                return parsed["message"][:500]
+        except Exception:
+            pass
+        return raw[:500] or str(err)
+    except Exception:
+        return str(err)
+
+
+# --------------------------------------------------------------------------
+# OpenAI-compatible implementation (Gemini, Groq, OpenRouter, NIM, Arena)
+# --------------------------------------------------------------------------
+
+class OpenAICompatProvider(ProviderBase):
+    """Real OpenAI chat-completions client (streaming + tool calls)."""
+
+    capabilities = {CAP_TOOLS, CAP_STREAM}
+
+    # -- streaming core ----------------------------------------------------
+    def _stream_events(self, payload: Dict[str, Any], timeout: float
+                       ) -> Iterator[Dict[str, Any]]:
+        resp = self._request("/chat/completions", payload, timeout=timeout,
+                             stream=True)
+        tool_acc: Dict[int, Dict[str, str]] = {}
+        finish: Optional[str] = None
+        usage = Usage()
+        got_any = False
+        with resp:
+            for raw in resp:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data)
+                except Exception:
+                    continue
+                if chunk.get("usage"):
+                    usage = Usage.from_api(chunk)
+                choices = chunk.get("choices") or []
+                if not choices:
+                    continue
+                choice = choices[0]
+                delta = choice.get("delta") or {}
+                text = delta.get("content")
+                if text:
+                    got_any = True
+                    yield {"type": "delta", "text": text}
+                for tc in delta.get("tool_calls") or []:
+                    got_any = True
+                    idx = tc.get("index", len(tool_acc))
+                    acc = tool_acc.setdefault(idx, {"id": "", "name": "",
+                                                    "arguments": ""})
+                    if tc.get("id"):
+                        acc["id"] = tc["id"]
+                    fn = tc.get("function") or {}
+                    if fn.get("name"):
+                        acc["name"] += fn["name"]
+                    if fn.get("arguments"):
+                        acc["arguments"] += fn["arguments"]
+                if choice.get("finish_reason"):
+                    finish = choice["finish_reason"]
+        if not got_any and not tool_acc:
+            yield {"type": "error",
+                   "message": f"{self.name}: empty response",
+                   "retryable": True}
+            return
+        tool_calls = []
+        for idx in sorted(tool_acc):
+            acc = tool_acc[idx]
+            args = acc["arguments"] or "{}"
+            try:
+                json.loads(args)
+            except Exception:
+                args = "{}"
+            tool_calls.append({
+                "id": acc["id"] or f"call_{idx}", "type": "function",
+                "function": {"name": acc["name"], "arguments": args},
+            })
+        yield {"type": "end", "finish": finish, "tool_calls": tool_calls,
+               "usage": usage.to_dict(), "model": payload.get("model", ""),
+               "provider": self.name}
+
+    def stream(self, messages, tools=None, model=None, max_tokens=4096,
+               temperature=0.4, timeout=180.0):
+        payload = self._payload(messages, tools, model, max_tokens,
+                                temperature, stream=True)
+        try:
+            yield from self._stream_events(payload, timeout)
+        except ProviderError as e:
+            yield {"type": "error", "message": str(e),
+                   "provider": self.name, "retryable": e.retryable,
+                   "status": e.status}
+
+    def chat(self, messages, tools=None, model=None, max_tokens=4096,
+             temperature=0.4, json_mode=False, timeout=120.0) -> CompletionResult:
+        t0 = time.time()
+        payload = self._payload(messages, tools, model, max_tokens,
+                                temperature, stream=False)
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
+        try:
+            data = self._post_json("/chat/completions", payload, timeout=timeout)
+        except ProviderError:
+            if json_mode:
+                payload.pop("response_format", None)
+                data = self._post_json("/chat/completions", payload,
+                                       timeout=timeout)
+            else:
+                raise
+        try:
+            msg = data["choices"][0]["message"]
+        except (KeyError, IndexError, TypeError) as e:
+            raise ProviderError(f"Malformed response: {e}",
+                                provider=self.name) from e
+        tool_calls = []
+        for tc in (msg.get("tool_calls") or []):
+            fn = tc.get("function", {})
+            args = fn.get("arguments") or "{}"
+            try:
+                json.loads(args)
+            except Exception:
+                args = "{}"
+            tool_calls.append({"id": tc.get("id", "call_0"), "type": "function",
+                               "function": {"name": fn.get("name", ""),
+                                            "arguments": args}})
+        return CompletionResult(
+            text=msg.get("content") or "",
+            provider=self.name,
+            model=data.get("model", payload.get("model", "")),
+            tool_calls=tool_calls,
+            finish=(data.get("choices") or [{}])[0].get("finish_reason", ""),
+            usage=Usage.from_api(data),
+            latency_ms=int((time.time() - t0) * 1000),
+            raw={"choices_count": len(data.get("choices") or [])},
+        )
+
+    def _payload(self, messages, tools, model, max_tokens, temperature,
+                 stream: bool) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {
+            "model": model or self.model,
+            "messages": messages,
+            "stream": stream,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if tools and CAP_TOOLS in self.capabilities:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+        return payload

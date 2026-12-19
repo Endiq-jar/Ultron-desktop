@@ -397,6 +397,20 @@ async function sendMessage() {
         addToolLine(shell.toolsBox, "learning_nudge", {}, true,
           "persisting knowledge to UData…");
         break;
+      case "route":
+        addToolLine(shell.toolsBox, "ai_route", {}, true,
+          `${ev.provider}/${ev.model} — ${ev.reason}`);
+        break;
+      case "route_done":
+        if (ev.attempts && ev.attempts.length > 1) {
+          addToolLine(shell.toolsBox, "ai_route_done", {}, true,
+            `served by ${ev.provider} after ${ev.attempts.length} attempts`);
+        }
+        break;
+      case "failover":
+        addToolLine(shell.toolsBox, "ai_failover", {}, false,
+          `${ev.from} → ${ev.to}: ${ev.reason}`);
+        break;
       case "error":
         cursor.remove();
         if (!acc) appendMarkdown(shell.bubble, `**Error:** ${ev.message}`);
@@ -584,6 +598,256 @@ async function openSkills() {
   } catch (e) { alert(e.message); }
 }
 
+/* ========================= PROVIDERS PAGE ======================= */
+let provState = null;   // full /api/providers payload
+let provSelected = null;
+
+async function openProviders() {
+  try {
+    provState = await api("/api/providers");
+    renderProviders();
+    $("#modal-providers").classList.remove("hidden");
+  } catch (e) { alert("Could not load providers: " + e.message); }
+}
+
+function renderProviders() {
+  const s = provState;
+  if (!s) return;
+  const grid = $("#prov-cards");
+  grid.innerHTML = "";
+  for (const p of s.providers) {
+    const h = p.health || {};
+    const card = el("div", "pcard" + (p.name === (s.active || provSelected) ? " active" : ""));
+    card.innerHTML = `
+      <div class="pname">${escapeHtml(p.label)}</div>
+      <div class="pmodel">${escapeHtml(p.model || "")}</div>
+      <span class="plabel ${p.configured ? "" : "off"}">${p.configured ? "● key set" : "○ no key"}</span>
+      ${p.default ? '<span class="badge-pill">default</span>' : ""}
+      <div class="pdetail">${p.configured
+        ? `avg ${h.avg_latency_ms ?? "–"} ms · ${h.total_ok || 0} ok / ${h.total_errors || 0} err
+           · tokens ${h.tokens_total || 0}${h.quota_remaining != null ? " · quota " + h.quota_remaining : ""}`
+        : escapeHtml(p.base_url)}</div>`;
+    card.onclick = () => selectProvider(p.name);
+    grid.appendChild(card);
+  }
+  if (!provSelected && s.providers.length) provSelected = (s.active || s.providers[0].name);
+  selectProvider(provSelected, true);
+
+  // routing form
+  const r = s.routing || {};
+  $("#rt-enabled").checked = !!r.enabled;
+  $("#rt-failover").checked = !!r.auto_failover;
+  $("#rt-free").checked = !!r.prefer_free_models;
+  $("#rt-parallel").checked = !!r.parallel_enabled;
+  $("#rt-attempts").value = r.max_failover_attempts ?? 3;
+  $("#rt-budget").value = r.daily_token_budget ?? 0;
+
+  // health table
+  const rows = s.providers.map(p => {
+    const h = p.health || {};
+    return `<tr><td>${escapeHtml(p.label)}</td>
+      <td class="${h.healthy ? "hok" : (p.configured ? "hbad" : "")}">${p.configured ? (h.healthy ? "healthy" : "unhealthy") : "not configured"}</td>
+      <td>${h.avg_latency_ms ?? "–"} ms</td><td>${h.last_latency_ms ?? "–"} ms</td>
+      <td>${h.total_ok || 0}/${h.total_calls || 0}</td>
+      <td>${h.tokens_total || 0}</td>
+      <td>${h.quota_remaining ?? "–"}</td></tr>`;
+  }).join("");
+  $("#prov-health").innerHTML =
+    `<table><tr><th>Provider</th><th>Health</th><th>Avg latency</th><th>Last</th>
+     <th>OK/calls</th><th>Tokens</th><th>Quota</th></tr>${rows}</table>
+     <div class="muted" style="margin-top:6px">Daily usage:
+      ${s.quota?.tokens_today ?? 0} / ${s.quota?.budget ?? "∞"} tokens
+      (${s.quota?.day || ""})</div>`;
+
+  const errs = (s.recent_errors || []).filter(e => e.error);
+  $("#prov-errors").innerHTML = errs.length
+    ? `<table><tr><th>Provider</th><th>Error</th><th>When</th></tr>` +
+      errs.slice(0, 8).map(e => `<tr><td>${e.provider}</td>
+        <td class="hbad">${escapeHtml(e.error)}</td>
+        <td>${e.ts ? new Date(e.ts * 1000).toLocaleTimeString() : ""}</td></tr>`).join("") +
+      `</table>`
+    : "none";
+}
+
+function selectProvider(name, keepMsg) {
+  provSelected = name;
+  const p = (provState?.providers || []).find(x => x.name === name);
+  if (!p) return;
+  document.querySelectorAll("#prov-cards .pcard").forEach(c =>
+    c.classList.remove("active"));
+  const cards = [...document.querySelectorAll("#prov-cards .pcard")];
+  const idx = (provState.providers || []).findIndex(x => x.name === name);
+  if (cards[idx]) cards[idx].classList.add("active");
+  $("#prov-edit-title").textContent = p.label + "  (" + p.name + ")";
+  $("#prov-key").value = "";
+  $("#prov-key").placeholder = p.key_hint
+    ? `key set (${p.key_hint}) — paste to replace`
+    : "paste API key…";
+  $("#prov-model").value = p.model || "";
+  $("#prov-base").value = p.base_url || "";
+  const dl = $("#prov-model-list");
+  dl.innerHTML = (p.models || []).map(m =>
+    `<option value="${escapeHtml(m)}">`).join("");
+  if (!keepMsg) $("#prov-msg").textContent = "";
+}
+
+async function saveProviderCfg() {
+  const body = { name: provSelected };
+  if ($("#prov-key").value.trim()) body.api_key = $("#prov-key").value.trim();
+  if ($("#prov-model").value.trim()) body.model = $("#prov-model").value.trim();
+  if ($("#prov-base").value.trim()) body.base_url = $("#prov-base").value.trim();
+  try {
+    const d = await api("/api/providers/config", { method: "POST", body });
+    $("#prov-msg").textContent = d.ok ? "✓ " + d.message : "✗ " + d.error;
+    provState = await api("/api/providers");
+    renderProviders();
+    renderStatus(await api("/api/status"));
+  } catch (e) { $("#prov-msg").textContent = "✗ " + e.message; }
+}
+
+async function testProviderCfg() {
+  $("#prov-msg").textContent = "testing…";
+  try {
+    if ($("#prov-key").value.trim()) await saveProviderCfg();
+    const d = await api("/api/providers/test", {
+      method: "POST", body: { name: provSelected } });
+    $("#prov-msg").textContent = (d.ok ? "✓ " : "✗ ") + d.message;
+    provState = await api("/api/providers");
+    renderProviders();
+  } catch (e) { $("#prov-msg").textContent = "✗ " + e.message; }
+}
+
+async function setDefaultProvider() {
+  const d = await api("/api/providers/config", {
+    method: "POST", body: { name: provSelected, default: true } });
+  $("#prov-msg").textContent = d.ok ? "✓ default → " + provSelected : d.error;
+  provState = await api("/api/providers");
+  renderProviders();
+}
+
+async function saveRouting() {
+  const body = {
+    enabled: $("#rt-enabled").checked,
+    auto_failover: $("#rt-failover").checked,
+    prefer_free_models: $("#rt-free").checked,
+    parallel_enabled: $("#rt-parallel").checked,
+    max_failover_attempts: parseInt($("#rt-attempts").value) || 3,
+    daily_token_budget: parseInt($("#rt-budget").value) || 0,
+  };
+  try {
+    await api("/api/routing/config", { method: "POST", body });
+    $("#rt-msg").textContent = "✓ routing saved";
+    provState = await api("/api/providers");
+    renderProviders();
+  } catch (e) { $("#rt-msg").textContent = "✗ " + e.message; }
+}
+
+/* ========================== PC CONTROL PAGE ===================== */
+async function openPc() {
+  try {
+    const st = await api("/api/pc/status");
+    renderPc(st);
+    $("#modal-pc").classList.remove("hidden");
+    // refresh history periodically while open
+    if (openPc._timer) clearInterval(openPc._timer);
+    openPc._timer = setInterval(async () => {
+      if ($("#modal-pc").classList.contains("hidden")) {
+        clearInterval(openPc._timer); return;
+      }
+      try { renderPc(await api("/api/pc/status")); } catch (e) {}
+    }, 4000);
+  } catch (e) { alert("Could not load PC status: " + e.message); }
+}
+
+function renderPc(st) {
+  const p = st.permissions || {};
+  $("#pc-enabled").checked = !!st.enabled;
+  $("#pc-approval").value = String(p.approval_level ?? 2);
+  $("#pc-msg").textContent = st.emergency_stop
+    ? "■ EMERGENCY STOP ACTIVE" : "";
+  $("#pc-msg").style.color = st.emergency_stop ? "#f85149" : "";
+
+  $("#pc-status-box").innerHTML = `
+    <table>
+      <tr><th>Platform</th><td>${escapeHtml(st.platform || "")}</td></tr>
+      <tr><th>PC control</th><td class="${st.enabled ? "hok" : ""}">${st.enabled ? "enabled" : "disabled"}</td></tr>
+      <tr><th>Emergency stop</th><td class="${st.emergency_stop ? "hbad" : "hok"}">${st.emergency_stop ? "ACTIVE" : "clear"}</td></tr>
+      <tr><th>Approval level</th><td>Level ${p.approval_level ?? 2} (risky actions need confirmation)</td></tr>
+      <tr><th>Actions recorded</th><td>${st.history_stats?.total ?? 0}
+        (${st.history_stats?.failures ?? 0} failed)</td></tr>
+    </table>`;
+
+  const caps = st.capabilities || {};
+  const capRows = [
+    ["Mouse / keyboard", caps.mouse_keyboard],
+    ["Screen capture", caps.screen_capture],
+    ["OCR", caps.ocr],
+    ["PowerShell", caps.powershell],
+    ["Window mgmt", caps.window_management],
+    ["Browser", caps.browser],
+    ["Applications", caps.apps],
+  ].map(([label, c]) => {
+    const ok = c && (c.available ?? c.is_windows ?? c.powershell ?? false);
+    const note = c ? (c.note || c.engine || c.backend ||
+      (c.is_windows ? "windows" : "") || "") : "";
+    return `<tr><th>${label}</th>
+      <td class="${ok ? "hok" : ""}">${ok ? "✓ ready" : (c ? "✗ unavailable" : "?")}</td>
+      <td class="muted">${escapeHtml(String(note).slice(0, 140))}</td></tr>`;
+  }).join("");
+  $("#pc-caps").innerHTML = `<table><tr><th>Capability</th><th>Status</th><th>Detail</th></table>`
+    .replace("</table>", capRows + "</table>");
+
+  const appr = st.approvals || [];
+  $("#pc-appr-count").textContent = appr.length ? `(${appr.length})` : "";
+  $("#pc-approvals").innerHTML = appr.length
+    ? appr.map(a => `<div class="skill-card">
+        <h4>${escapeHtml(a.action)} <span class="muted">step ${escapeHtml(a.step_id)}</span></h4>
+        <div class="meta">${escapeHtml(a.detail)} · task ${escapeHtml(a.task_id)}</div>
+        <div class="row">
+          <button class="ghost" onclick="decideApproval('${a.id}', true)">Approve</button>
+          <button class="ghost" onclick="decideApproval('${a.id}', false)">Deny</button>
+        </div></div>`).join("")
+    : "none";
+
+  const hist = st.recent_actions || [];
+  $("#pc-history").innerHTML = hist.length
+    ? `<table><tr><th>When</th><th>Action</th><th>Verdict</th><th>OK</th><th>Result</th></tr>` +
+      hist.map(h => `<tr><td>${escapeHtml(String(h.ts).slice(11, 19))}</td>
+        <td>${escapeHtml(h.action)}</td>
+        <td>${escapeHtml(h.verdict)}</td>
+        <td class="${h.ok ? "hok" : "hbad"}">${h.ok ? "✓" : "✗"}</td>
+        <td class="muted">${escapeHtml(String(h.result || "").slice(0, 80))}</td></tr>`).join("") +
+      `</table>`
+    : "no actions yet";
+}
+
+async function decideApproval(id, approve) {
+  try {
+    await api("/api/pc/approve", { method: "POST",
+      body: { id, approve } });
+    renderPc(await api("/api/pc/status"));
+  } catch (e) { alert(e.message); }
+}
+
+async function savePcCfg() {
+  try {
+    await api("/api/pc/config", { method: "POST", body: {
+      enabled: $("#pc-enabled").checked,
+      require_approval_level: parseInt($("#pc-approval").value) || 2,
+    }});
+    $("#pc-msg").textContent = "✓ saved";
+    renderPc(await api("/api/pc/status"));
+  } catch (e) { $("#pc-msg").textContent = "✗ " + e.message; }
+}
+
+async function setEmergency(on) {
+  try {
+    await api("/api/pc/stop", { method: "POST",
+      body: { action: on ? "set" : "clear" } });
+    renderPc(await api("/api/pc/status"));
+  } catch (e) { alert(e.message); }
+}
+
 /* ============================ WIRE ============================== */
 function autoGrow(ta) {
   ta.style.height = "auto";
@@ -598,6 +862,17 @@ function wire() {
   $("#btn-skills").onclick = openSkills;
   $("#btn-save").onclick = saveSettings;
   $("#btn-test").onclick = testProvider;
+  // Providers page
+  $("#btn-providers").onclick = openProviders;
+  $("#prov-save").onclick = saveProviderCfg;
+  $("#prov-test").onclick = testProviderCfg;
+  $("#prov-default").onclick = setDefaultProvider;
+  $("#rt-save").onclick = saveRouting;
+  // PC Control page
+  $("#btn-pc").onclick = openPc;
+  $("#pc-save").onclick = savePcCfg;
+  $("#pc-emergency").onclick = () => setEmergency(true);
+  $("#pc-clear").onclick = () => setEmergency(false);
   $("#btn-attach").onclick = () => $("#file-input").click();
   $("#file-input").onchange = (e) => { uploadFiles(e.target.files); e.target.value = ""; };
   $("#btn-collapse").onclick = () => $("#sidebar").classList.add("collapsed");

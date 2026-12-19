@@ -38,6 +38,10 @@ class Agent:
     def __init__(self, cfg: Optional[Dict[str, Any]] = None,
                  provider: Optional[str] = None):
         self.cfg = cfg or get_config()
+        # provider explicitly pinned by the user (CLI --provider / UI) ->
+        # manual routing (no failover). Otherwise the IntelligentRouter
+        # picks providers per task and failover stays active.
+        self.provider_explicit = bool(provider)
         self.provider = provider or providers.active_provider_name(self.cfg)
         self.max_iter = int(self.cfg.get("agent", {}).get("max_iterations", 25))
         self.max_tokens = int(self.cfg.get("agent", {}).get("max_tokens", 4096))
@@ -82,7 +86,8 @@ class Agent:
 
                 events = providers.chat_stream(
                     history, tools=tools.tool_schemas(), cfg=self.cfg,
-                    provider=self.provider, max_tokens=self.max_tokens)
+                    provider=self.provider if self.provider_explicit else "",
+                    max_tokens=self.max_tokens)
                 for ev in events:
                     if cancel and cancel.is_set():
                         emit({"type": "error", "message": "Stopped by user."})
@@ -94,8 +99,17 @@ class Agent:
                         emit(ev)
                     elif ev.get("type") == "end":
                         tool_calls = ev.get("tool_calls") or []
+                        if ev.get("provider") or ev.get("model"):
+                            emit({"type": "route_done",
+                                  "provider": ev.get("provider", ""),
+                                  "model": ev.get("model", ""),
+                                  "latency_ms": ev.get("latency_ms", 0),
+                                  "attempts": ev.get("attempts", [])})
                     elif ev.get("type") == "error":
                         error = ev.get("message", "provider error")
+                    else:
+                        # route / failover / usage / nudge events pass through
+                        emit(ev)
 
                 if error:
                     emit({"type": "error", "message": error})
