@@ -38,6 +38,7 @@ from . import (
 from .action_proposals import (
     ActionProposal,
     extract_proposals,
+    is_explicitly_requested_type_text,
     strip_action_blocks_for_stream,
 )
 from .actions import (
@@ -2402,21 +2403,51 @@ class UltronApp:
             fallback_reason=resp.fallback_reason,
         )
         c = COLORS
+        conversation = self.history.get_conversation(conv_id)
+        user_request = next(
+            (item.content for item in reversed(conversation.messages[:-1]) if item.role == "user"),
+            "",
+        ) if conversation is not None else ""
         clean_md, proposals = extract_proposals(
             msg.content,
             allow_consented_commands=bool(self.config_manager.config.allow_consented_commands),
+            user_request=user_request,
         )
+        typing_action_missing_message = (
+            "I couldn't prepare the requested typing action, so I didn't open only the app or "
+            "type anything. Please retry with the target app and exact text."
+        )
+        has_type_action = any(proposal.action == "type_text" for proposal in proposals)
+        incomplete_open_actions = [
+            proposal for proposal in proposals
+            if (
+                not has_type_action
+                and proposal.action == "open_app"
+                and is_explicitly_requested_type_text(
+                    user_request,
+                    str(proposal.raw_params.get("app", "")),
+                )
+            )
+        ]
+        if incomplete_open_actions:
+            proposals = [proposal for proposal in proposals if proposal not in incomplete_open_actions]
+            clean_md = typing_action_missing_message
         # Deterministic fallback for supported desktop tasks. Some providers
         # answer with a generic refusal instead of emitting an action block; route
         # the user's actual request through Command Center's typed allowlist rather
         # than trusting model-generated commands or executing free-form text.
         if not proposals:
-            conversation = self.history.get_conversation(conv_id)
-            user_request = next(
-                (item.content for item in reversed(conversation.messages[:-1]) if item.role == "user"),
-                "",
-            ) if conversation is not None else ""
             plan = parse_command(user_request) if user_request else None
+            if (
+                plan is not None
+                and plan.intent.startswith("launch_")
+                and is_explicitly_requested_type_text(
+                    user_request,
+                    plan.intent.removeprefix("launch_"),
+                )
+            ):
+                plan = None
+                clean_md = typing_action_missing_message
             if (
                 plan is not None
                 and plan.intent not in {"unrecognized", "blocked", "terminal_denied"}

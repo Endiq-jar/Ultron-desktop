@@ -234,6 +234,7 @@ def test_completion_guidance_applies_to_default_and_custom_prompts(tmp_path: Pat
     assert "does not retrieve or read search results" in DEFAULT_SYSTEM_INSTRUCTION
     assert "never emit an empty clipboard action" in DEFAULT_SYSTEM_INSTRUCTION
     assert "one ordered action array with `open_app` followed by one literal `type_text` action" in DEFAULT_SYSTEM_INSTRUCTION
+    assert "current request explicitly names that target" in DEFAULT_SYSTEM_INSTRUCTION
     assert DEFAULT_SYSTEM_INSTRUCTION.count("TASK UNDERSTANDING, COMPLETION & FOLLOW-THROUGH") == 1
 
     cfg = UltronConfig(ai_mode=AI_MODE_GEMINI, system_instruction="Custom ULTRON instructions.")
@@ -254,12 +255,13 @@ def test_completion_guidance_applies_to_default_and_custom_prompts(tmp_path: Pat
     brain.close()
 
 
-def test_previous_builtin_prompt_migrates_to_completion_contract(tmp_path: Path) -> None:
+@pytest.mark.parametrize("saved_prompt", PREVIOUS_DEFAULT_SYSTEM_INSTRUCTIONS[-3:])
+def test_previous_builtin_prompt_migrates_to_completion_contract(tmp_path: Path, saved_prompt: str) -> None:
     config_path = tmp_path / "config.json"
     config_path.write_text(
         json.dumps({
             "config_version": 2,
-            "system_instruction": PREVIOUS_DEFAULT_SYSTEM_INSTRUCTIONS[-1],
+            "system_instruction": saved_prompt,
         }),
         encoding="utf-8",
     )

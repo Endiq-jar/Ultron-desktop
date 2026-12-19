@@ -233,7 +233,7 @@ def test_shared_screen_frame_is_in_memory_only(monkeypatch) -> None:
     assert base64.b64decode(frame.base64_data) == b"fake PNG image"
 
 
-def test_mouse_click_requires_approval_but_notepad_writing_can_run_live() -> None:
+def test_mouse_click_requires_approval_but_explicit_target_typing_can_run_live() -> None:
     _, click = extract_proposals(
         '```ultron-action\n{"action":"click_screen","x":125,"y":240}\n```'
     )
@@ -243,7 +243,8 @@ def test_mouse_click_requires_approval_but_notepad_writing_can_run_live() -> Non
     assert "approval" in click_screen(125, 240, confirmed=False).message.lower()
 
     _, typing = extract_proposals(
-        '```ultron-action\n{"action":"type_text","window_title":"Untitled - Notepad","text":"Hello"}\n```'
+        '```ultron-action\n{"action":"type_text","window_title":"Untitled - Notepad","text":"Hello"}\n```',
+        user_request="Open Notepad and write Hello.",
     )
     assert len(typing) == 1
     assert typing[0].permission == PermissionLevel.SAFE
@@ -252,11 +253,128 @@ def test_mouse_click_requires_approval_but_notepad_writing_can_run_live() -> Non
     assert "Hello" in typing[0].preview
     assert "approval" in type_into_window("Hello", "Notepad", confirmed=False).message.lower()
 
+    notepad_action = '```ultron-action\n{"action":"type_text","window_title":"Untitled - Notepad","text":"Hello"}\n```'
+    _, unrequested_notepad = extract_proposals(notepad_action)
+    assert unrequested_notepad[0].permission == PermissionLevel.CONFIRMATION_REQUIRED
+
+    action = '```ultron-action\n{"action":"type_text","window_title":"Visual Studio Code","text":"Hello"}\n```'
     _, other_editor = extract_proposals(
-        '```ultron-action\n{"action":"type_text","window_title":"Visual Studio Code","text":"Hello"}\n```'
+        action,
+        user_request="Write Hello in Visual Studio Code.",
     )
     assert len(other_editor) == 1
-    assert other_editor[0].permission == PermissionLevel.CONFIRMATION_REQUIRED
+    assert other_editor[0].permission == PermissionLevel.SAFE
+    assert "explicitly names this target" in other_editor[0].reason
+
+    _, unrequested_editor = extract_proposals(action)
+    assert len(unrequested_editor) == 1
+    assert unrequested_editor[0].permission == PermissionLevel.CONFIRMATION_REQUIRED
+
+    _, mismatched_editor = extract_proposals(
+        action,
+        user_request="Write Hello in Notepad.",
+    )
+    assert len(mismatched_editor) == 1
+    assert mismatched_editor[0].permission == PermissionLevel.CONFIRMATION_REQUIRED
+
+    _, chrome = extract_proposals(
+        '```ultron-action\n{"action":"type_text","window_title":"YouTube - Google Chrome","text":"Hello"}\n```',
+        user_request="Write Hello in Chrome.",
+    )
+    assert chrome[0].permission == PermissionLevel.SAFE
+
+    chrome_action = '```ultron-action\n{"action":"type_text","window_title":"Google Chrome","text":"Hello"}\n```'
+    _, mismatched_open_app = extract_proposals(
+        chrome_action,
+        user_request="Open Chrome and type this in Notepad.",
+    )
+    assert mismatched_open_app[0].permission == PermissionLevel.CONFIRMATION_REQUIRED
+
+    _, negated_editor = extract_proposals(
+        action,
+        user_request="Do not type in Visual Studio Code.",
+    )
+    assert len(negated_editor) == 1
+    assert negated_editor[0].permission == PermissionLevel.CONFIRMATION_REQUIRED
+
+
+def test_type_text_explicit_target_phrasings_and_shell_contexts() -> None:
+    def proposal_for(request: str, title: str):
+        action = json.dumps({"action": "type_text", "window_title": title, "text": "Hello"})
+        _, proposals = extract_proposals(
+            f"```ultron-action\n{action}\n```",
+            user_request=request,
+        )
+        return proposals[0]
+
+    assert proposal_for("In Chrome, type Hello.", "YouTube - Google Chrome").permission == PermissionLevel.SAFE
+    assert proposal_for("Chrome: type Hello.", "Google Chrome").permission == PermissionLevel.SAFE
+    assert proposal_for("Open Chrome and type this in the current window.", "Google Chrome").permission == PermissionLevel.SAFE
+    assert proposal_for("Fill this form in Chrome.", "Google Chrome").permission == PermissionLevel.SAFE
+    assert proposal_for("Use VS Code to input Hello.", "Visual Studio Code").permission == PermissionLevel.SAFE
+    terminal_proposal = proposal_for("Type this in the VS Code terminal.", "Visual Studio Code")
+    assert terminal_proposal.permission == PermissionLevel.CONFIRMATION_REQUIRED
+    assert "always requires fresh approval" in terminal_proposal.reason
+    assert proposal_for("In the integrated terminal of VS Code, type this.", "Visual Studio Code").permission == PermissionLevel.CONFIRMATION_REQUIRED
+    assert proposal_for('Type the phrase "in terminal" in Notepad.', "Notepad").permission == PermissionLevel.SAFE
+    assert proposal_for("Write this in Chrome, not the terminal.", "Google Chrome").permission == PermissionLevel.SAFE
+
+
+def test_explicit_app_type_text_waits_for_target_window(monkeypatch) -> None:
+    from ultron import action_proposals
+
+    _, proposals = extract_proposals(
+        '```ultron-action\n{"action":"type_text","window_title":"Google Chrome","text":"Hello"}\n```',
+        user_request="Open Chrome and type Hello.",
+    )
+    assert proposals[0].permission == PermissionLevel.SAFE
+
+    calls = []
+    monkeypatch.setattr(
+        action_proposals,
+        "type_into_window",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or SimpleNamespace(ok=True, message="Paste sent."),
+    )
+    assert proposals[0].executor is not None
+    proposals[0].executor(True)
+    assert calls == [(
+        ("Hello", "Google Chrome"),
+        {"confirmed": True, "notepad_only": False, "wait_for_window": True, "allow_shell": False},
+    )]
+
+
+def test_terminal_typing_requires_an_explicit_target_and_fresh_approval(monkeypatch) -> None:
+    from ultron import action_proposals
+
+    action = '```ultron-action\n{"action":"type_text","window_title":"Windows Terminal","text":"whoami"}\n```'
+    _, unrequested = extract_proposals(action)
+    assert unrequested[0].permission == PermissionLevel.DENIED
+
+    _, mismatched = extract_proposals(
+        action,
+        user_request="Type this in PowerShell.",
+    )
+    assert mismatched[0].permission == PermissionLevel.DENIED
+
+    _, requested = extract_proposals(
+        action,
+        user_request="Type whoami in the terminal.",
+    )
+    assert requested[0].permission == PermissionLevel.CONFIRMATION_REQUIRED
+    assert "will not send Enter/Tab" in requested[0].reason
+
+    calls = []
+    monkeypatch.setattr(
+        action_proposals,
+        "type_into_window",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or SimpleNamespace(ok=True, message="Paste sent."),
+    )
+    assert requested[0].executor is not None
+    requested[0].executor(True)
+    assert calls == [(
+        ("whoami", "Windows Terminal"),
+        {"confirmed": True, "notepad_only": False, "wait_for_window": True, "allow_shell": True},
+    )]
 
 
 def test_notepad_open_and_write_action_array_keeps_order_and_verified_target(monkeypatch) -> None:
@@ -267,7 +385,10 @@ def test_notepad_open_and_write_action_array_keeps_order_and_verified_target(mon
         {"action": "open_app", "app": "notepad"},
         {"action": "type_text", "window_title": "Notepad", "text": exact_text},
     ], ensure_ascii=False)
-    _, proposals = extract_proposals(f"```ultron-action\n{payload}\n```")
+    _, proposals = extract_proposals(
+        f"```ultron-action\n{payload}\n```",
+        user_request="Open Notepad and write this exactly in Notepad.",
+    )
 
     assert [proposal.action for proposal in proposals] == ["open_app", "type_text"]
     assert all(proposal.permission == PermissionLevel.SAFE for proposal in proposals)
@@ -283,7 +404,7 @@ def test_notepad_open_and_write_action_array_keeps_order_and_verified_target(mon
     assert proposals[1].executor is not None
     proposals[1].executor(True)
     assert calls == [
-        ((exact_text, "Notepad"), {"confirmed": True, "notepad_only": True}),
+        ((exact_text, "Notepad"), {"confirmed": True, "notepad_only": True, "wait_for_window": False, "allow_shell": False}),
     ]
 
 
@@ -318,6 +439,64 @@ def test_notepad_window_waits_for_launch_and_verifies_real_process(monkeypatch) 
     assert not result.ok
     assert "genuine Windows Notepad" in result.message
     clipboard.assert_not_called()
+
+
+def test_requested_app_waits_briefly_for_window_after_launch(monkeypatch) -> None:
+    focus = MagicMock(side_effect=[ValueError("No visible window matches 'Google Chrome'."), 456])
+    monkeypatch.setattr(desktop_control, "_focus_target_window", focus)
+    monkeypatch.setattr(desktop_control.time, "sleep", lambda _seconds: None)
+
+    assert desktop_control._focus_window_when_visible(SimpleNamespace(), "Google Chrome") == 456
+    assert focus.call_count == 2
+
+
+def test_terminal_process_path_allowlist_rejects_browser_spoof_titles() -> None:
+    assert desktop_control._is_known_terminal_image_path(r"C:\\Windows\\System32\\WindowsTerminal.exe")
+    assert desktop_control._is_known_terminal_image_path(r"C:\\Program Files\\PowerShell\\7\\pwsh.exe")
+    assert desktop_control._is_known_terminal_image_path(r"C:\\Tools\\WezTerm-gui.exe")
+    assert desktop_control._is_known_terminal_image_path(r"C:\\Tools\\Cmder.exe")
+    assert not desktop_control._is_known_terminal_image_path(r"C:\\Tools\\cmd-helper.exe")
+    assert not desktop_control._is_known_terminal_image_path(r"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe")
+
+
+def test_terminal_paste_requires_approved_shell_flag_and_never_sends_enter(monkeypatch) -> None:
+    user32 = SimpleNamespace(GetForegroundWindow=MagicMock(return_value=123))
+    focus = MagicMock(return_value=123)
+    clipboard = MagicMock(return_value=True)
+    send = MagicMock(return_value=True)
+    monkeypatch.setattr(desktop_control, "_windows_user32", lambda: user32)
+    monkeypatch.setattr(desktop_control, "_focus_target_window", focus)
+    monkeypatch.setattr(desktop_control, "_set_clipboard_unicode_text", clipboard)
+    monkeypatch.setattr(desktop_control, "_send_keyboard_events", send)
+    terminal_process = MagicMock(side_effect=[False, True])
+    monkeypatch.setattr(desktop_control, "_is_terminal_process", terminal_process)
+
+    blocked = type_into_window("whoami", "Windows Terminal", confirmed=True)
+    assert not blocked.ok
+    assert "shell" in blocked.message.lower()
+    focus.assert_not_called()
+    clipboard.assert_not_called()
+
+    spoofed = type_into_window(
+        "whoami",
+        "Windows Terminal",
+        confirmed=True,
+        allow_shell=True,
+    )
+    assert not spoofed.ok
+    assert "not a recognized terminal" in spoofed.message.lower()
+    clipboard.assert_not_called()
+
+    pasted = type_into_window(
+        "whoami",
+        "Windows Terminal",
+        confirmed=True,
+        allow_shell=True,
+    )
+    assert pasted.ok
+    keys = [event[0] for event in send.call_args.args[1]]
+    assert keys == [0x11, 0x56, 0x56, 0x11]
+    assert 0x0D not in keys
 
 
 def test_type_text_pastes_literal_text_through_clipboard_after_approval(monkeypatch) -> None:
@@ -426,15 +605,32 @@ def test_click_and_type_reject_invalid_or_shell_targets() -> None:
     )
     assert missing_window[0].permission == PermissionLevel.DENIED
 
-    _, shell_target = extract_proposals(
-        '```ultron-action\n{"action":"type_text","window_title":"Windows Terminal","text":"whoami"}\n```'
+    for shell_title in ("Windows Terminal", "WezTerm", "Ubuntu"):
+        _, shell_target = extract_proposals(
+            '```ultron-action\n'
+            f'{{"action":"type_text","window_title":{json.dumps(shell_title)},"text":"whoami"}}\n'
+            '```',
+        )
+        assert shell_target[0].permission == PermissionLevel.DENIED
+
+    _, browser_title_with_shell_word = extract_proposals(
+        '```ultron-action\n'
+        '{"action":"type_text","window_title":"Ubuntu - Google Chrome","text":"Hello"}\n'
+        '```',
+        user_request="Write Hello in Chrome.",
     )
-    assert shell_target[0].permission == PermissionLevel.DENIED
+    assert browser_title_with_shell_word[0].permission == PermissionLevel.SAFE
 
     _, terminal_enter = extract_proposals(
         '```ultron-action\n{"action":"press_key","window_title":"Command Prompt","key":"enter"}\n```'
     )
     assert terminal_enter[0].permission == PermissionLevel.DENIED
+
+    _, integrated_terminal_enter = extract_proposals(
+        '```ultron-action\n{"action":"press_key","window_title":"Visual Studio Code","key":"enter"}\n```',
+        user_request="Press Enter in the VS Code terminal.",
+    )
+    assert integrated_terminal_enter[0].permission == PermissionLevel.DENIED
 
     _, invalid_key = extract_proposals(
         '```ultron-action\n{"action":"press_key","window_title":"Notepad","key":"escape"}\n```'

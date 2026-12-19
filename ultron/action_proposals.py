@@ -129,6 +129,46 @@ _PARTIAL_PROPOSAL_START_RE = re.compile(
 )
 
 _TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
+_TEXT_ENTRY_VERB_RE = re.compile(r"\b(?:type|write|paste|insert|enter|put|input|fill)\b")
+_NEGATED_TEXT_ENTRY_RE = re.compile(r"\b(?:do not|don t|never|stop)\s+(?:type|write|paste|insert|enter|put|input|fill)\b")
+_TEXT_DESTINATION_RE = re.compile(
+    r"\b(?:in|into|on|onto|to|at|inside|within)\s+"
+    r"(?:(?:the|my|this|a|an|current|active|visible|focused|open)\s+)*(?P<destination>[^\W_]+)"
+)
+_NON_SPECIFIC_TEXT_DESTINATIONS = frozenset({
+    "anywhere", "app", "application", "browser", "document", "editor", "file", "here",
+    "it", "me", "page", "tab", "text", "textbox", "there", "them", "this", "that",
+    "us", "window",
+})
+_SHELL_DESTINATION_RE = re.compile(
+    r"\b(?:in|into|on|onto|to|at|inside|within)\s+"
+    r"(?:(?:the|my|this|a|an|current|active|visible|focused|open|integrated|embedded)\s+)*"
+    r"(?:(?:visual studio code|vs code|vscode)(?:\s+s)?\s+)?"
+    r"(?:(?:git|windows|ubuntu|debian|kali)\s+)?(?:integrated\s+)?"
+    r"(?:windows\s+terminal|terminal|shell|command prompt|powershell|pwsh|cmd(?:\s+exe)?|"
+    r"git\s+bash|bash|zsh|wsl|ubuntu|debian|kali|wezterm|alacritty|kitty|conemu|cmder|"
+    r"conhost|openconsole|mintty|putty|mobaxterm|securecrt|bitvise|cygwin|msys2)"
+    r"(?:\s+of\s+(?:visual studio code|vs code|vscode))?\b"
+)
+_NEGATED_SHELL_CONTEXT_RE = re.compile(
+    r"\b(?:not|never|without|avoid|do not|don t|rather than|instead of)\b(?:\s+\w+){0,4}\s*$"
+)
+_QUOTED_TEXT_RE = re.compile(r"\"[^\"\n]*\"|'[^'\n]*'|“[^”\n]*”|‘[^’\n]*’")
+_GENERIC_WINDOW_LABELS = frozenset({
+    "app", "application", "browser", "document", "editor", "file", "new document",
+    "new tab", "untitled", "window",
+})
+_WINDOW_LABEL_ALIASES: dict[str, tuple[str, ...]] = {
+    "google chrome": ("chrome",),
+    "microsoft edge": ("edge",),
+    "microsoft word": ("word",),
+    "microsoft excel": ("excel",),
+    "microsoft powerpoint": ("powerpoint",),
+    "microsoft teams": ("teams",),
+    "visual studio code": ("vs code", "vscode"),
+    "file explorer": ("explorer",),
+    "windows notepad": ("notepad",),
+}
 
 # Maximum actions allowed in one AI reply (prevents runaway loops)
 MAX_PROPOSALS_PER_REPLY = 30
@@ -250,10 +290,148 @@ def strip_action_blocks_for_stream(partial_text: str) -> str:
     return cleaned
 
 
+def _normalize_window_label(value: str) -> str:
+    return " ".join(re.findall(r"[^\W_]+", str(value).casefold(), flags=re.UNICODE))
+
+
+def _explicit_window_labels(window_title: str) -> set[str]:
+    labels: set[str] = set()
+    for part in [window_title, *re.split(r"\s+[-–—|]\s+", window_title)]:
+        label = _normalize_window_label(part)
+        if not label or label in _GENERIC_WINDOW_LABELS:
+            continue
+        labels.add(label)
+        if label.startswith(("microsoft ", "google ", "mozilla ")):
+            labels.add(label.split(" ", 1)[1])
+        labels.update(_WINDOW_LABEL_ALIASES.get(label, ()))
+        for canonical, aliases in _WINDOW_LABEL_ALIASES.items():
+            if label == canonical or label in aliases:
+                labels.add(canonical)
+                labels.update(aliases)
+    return {label for label in labels if label not in _GENERIC_WINDOW_LABELS and len(label) >= 3}
+
+
+def _is_shell_context_requested(user_request: str) -> bool:
+    """Return whether the request names a shell/terminal destination."""
+    without_quoted_text = _QUOTED_TEXT_RE.sub(" ", user_request or "")
+    request = _normalize_window_label(without_quoted_text)
+    return any(
+        not _NEGATED_SHELL_CONTEXT_RE.search(request[:match.start()])
+        for match in _SHELL_DESTINATION_RE.finditer(request)
+    )
+
+
+def _is_shell_destination_requested(user_request: str) -> bool:
+    """Return whether the text-entry request targets a shell or terminal context."""
+    without_quoted_text = _QUOTED_TEXT_RE.sub(" ", user_request or "")
+    request = _normalize_window_label(without_quoted_text)
+    if not _TEXT_ENTRY_VERB_RE.search(request):
+        return False
+    for verb in _TEXT_ENTRY_VERB_RE.finditer(request):
+        following_text = request[verb.end():]
+        for match in _SHELL_DESTINATION_RE.finditer(following_text):
+            if not _NEGATED_SHELL_CONTEXT_RE.search(following_text[:match.start()]):
+                return True
+
+        preceding_text = request[:verb.start()]
+        for match in _SHELL_DESTINATION_RE.finditer(preceding_text):
+            after_target = preceding_text[match.end():]
+            if (
+                re.fullmatch(r"\s*(?:(?:and|then|now|next|please)\s+)*", after_target)
+                and not _NEGATED_SHELL_CONTEXT_RE.search(preceding_text[:match.start()])
+            ):
+                return True
+    return False
+
+
+def is_explicitly_requested_type_text(user_request: str, window_title: str) -> bool:
+    """Return whether the current user message names this target and asks for text input."""
+    request = _normalize_window_label(user_request)
+    entry_verbs = list(_TEXT_ENTRY_VERB_RE.finditer(request))
+    if (
+        not request
+        or not entry_verbs
+        or _NEGATED_TEXT_ENTRY_RE.search(request)
+    ):
+        return False
+
+    labels = _explicit_window_labels(window_title)
+    if is_shell_window_title(window_title):
+        labels.update({"shell", "terminal"})
+    direct_target_patterns = (
+        (
+            r"\b(?:in|into|on|onto|to|at|inside|within)\s+"
+            r"(?:(?:the|my|this|a|an|current|active|visible|focused|open)\s+)*{target}\b"
+        ),
+        r"\b(?:the\s+)?{target}\s+(?:window|app|application|browser|editor)\b",
+        r"\b(?:window|app|application)\s+(?:named|titled|called)\s+{target}\b",
+        r"\b(?:terminal|shell|command prompt)\s+(?:of|in|inside|within)\s+(?:the\s+)?{target}\b",
+        r"\b(?:target|app|window)\s+(?:is|=|:)\s+{target}\b",
+    )
+    for label in labels:
+        target = re.escape(label)
+        if any(
+            re.search(pattern.format(target=target), request[verb.end():])
+            for verb in entry_verbs
+            for pattern in direct_target_patterns
+        ):
+            return True
+
+    # Don't infer which app should receive input when the user specified some
+    # other destination (for example, "open Chrome and type this in Notepad").
+    has_named_destination = any(
+        (match := _TEXT_DESTINATION_RE.search(request[verb.end():]))
+        and match.group("destination") not in _NON_SPECIFIC_TEXT_DESTINATIONS
+        for verb in entry_verbs
+    )
+    if has_named_destination:
+        return False
+
+    # Accept a target-first form such as "In Chrome, type this" or
+    # "Chrome: type this" when the target directly introduces the input verb.
+    leading_target_patterns = (
+        (
+            r"\b(?:in|into|on|onto|to|at|inside|within)\s+"
+            r"(?:(?:the|my|this|a|an|current|active|visible|focused|open)\s+)*{target}"
+            r"(?:\s+(?:window|app|application|browser|editor))?"
+            r"(?:\s+(?:and|then|to|now|next|please))*$"
+        ),
+        (
+            r"\b{target}(?:\s+(?:window|app|application|browser|editor))?"
+            r"(?:\s+(?:and|then|to|now|next|please))*$"
+        ),
+    )
+    for label in labels:
+        target = re.escape(label)
+        if any(
+            re.search(pattern.format(target=target), request[:verb.start()].rstrip())
+            for verb in entry_verbs
+            for pattern in leading_target_patterns
+        ):
+            return True
+
+    # "Open Notepad and write ..." names the app before the input verb. Accept
+    # that shorthand only when the same clause explicitly continues into typing.
+    for label in labels:
+        target = re.escape(label)
+        opened = re.search(
+            rf"\b(?:open|opened|launch|launched|start|started|use|using|select|switch to|switch into)"
+            rf"\s+(?:(?:the|my|this)\s+)?{target}\b",
+            request,
+        )
+        if opened and re.search(
+            r"^\s*(?:(?:and|then|to|now|next|please)\s+)*(?:type|write|paste|insert|enter|put|input|fill)\b",
+            request[opened.end():],
+        ):
+            return True
+    return False
+
+
 def extract_proposals(
     markdown_text: str,
     *,
     allow_consented_commands: bool = True,
+    user_request: str = "",
 ) -> tuple[str, list[ActionProposal]]:
     """Extract and validate one or many ``ultron-action`` proposals from an AI reply.
 
@@ -281,7 +459,13 @@ def extract_proposals(
             return match.group(0)
         remaining = max(0, MAX_PROPOSALS_PER_REPLY - len(proposals))
         for item in items[:remaining]:
-            proposals.append(_build_proposal(item, allow_consented_commands=allow_consented_commands))
+            proposals.append(
+                _build_proposal(
+                    item,
+                    allow_consented_commands=allow_consented_commands,
+                    user_request=user_request,
+                )
+            )
         return ""
 
     cleaned = _PROPOSAL_BLOCK_RE.sub(_replace, markdown_text)
@@ -298,7 +482,13 @@ def extract_proposals(
             if items:
                 remaining = max(0, MAX_PROPOSALS_PER_REPLY - len(proposals))
                 for item in items[:remaining]:
-                    proposals.append(_build_proposal(item, allow_consented_commands=allow_consented_commands))
+                    proposals.append(
+                        _build_proposal(
+                            item,
+                            allow_consented_commands=allow_consented_commands,
+                            user_request=user_request,
+                        )
+                    )
                 cleaned = cleaned[: m_open.start()]
         except json.JSONDecodeError:
             pass
@@ -349,7 +539,12 @@ def _browser_dom_action(url: str, follow_link_text: str = "", disclosure_text: s
         return ActionResult(ok=False, message=f"Browser inspection failed ({type(exc).__name__}): {redact_secrets(str(exc))[:240]}")
 
 
-def _build_proposal(data: dict[str, Any], *, allow_consented_commands: bool = True) -> ActionProposal:
+def _build_proposal(
+    data: dict[str, Any],
+    *,
+    allow_consented_commands: bool = True,
+    user_request: str = "",
+) -> ActionProposal:
     action = str(data.get("action", "")).strip().lower()
     ai_reason = str(data.get("reason", "")).strip()
 
@@ -776,10 +971,10 @@ def _build_proposal(data: dict[str, Any], *, allow_consented_commands: bool = Tr
                 reason="Specify exactly one Enter or Tab key and a visible target window title.",
                 preview="", raw_params=data, status="denied",
             )
-        if is_shell_window_title(title):
+        if is_shell_window_title(title) or _is_shell_context_requested(user_request):
             return ActionProposal(
                 action=action, title="Blocked key target", permission=PermissionLevel.DENIED,
-                reason="ULTRON will not send keyboard input to a command shell or terminal.",
+                reason="ULTRON will not send Enter or Tab to a shell or terminal, including an integrated terminal inside another app.",
                 preview=title[:160], raw_params=data, status="denied",
             )
         return ActionProposal(
@@ -813,11 +1008,26 @@ def _build_proposal(data: dict[str, Any], *, allow_consented_commands: bool = Tr
                 reason="Text exceeds the 2,000-character limit or contains control characters; Enter and Tab input are not supported.",
                 preview=title[:160], raw_params=data, status="denied",
             )
-        if len(title) > 160 or is_shell_window_title(title):
+        if len(title) > 160:
             return ActionProposal(
                 action=action, title="Blocked typing target", permission=PermissionLevel.DENIED,
-                reason="ULTRON will not type into a command shell or terminal; use the reviewed command action instead.",
+                reason="Target window titles must be 160 characters or shorter.",
                 preview=title[:160], raw_params=data, status="denied",
+            )
+        shell_target = is_shell_window_title(title) or _is_shell_destination_requested(user_request)
+        explicitly_requested = is_explicitly_requested_type_text(user_request, title)
+        if shell_target and not explicitly_requested:
+            return ActionProposal(
+                action=action,
+                title="Blocked terminal typing target",
+                permission=PermissionLevel.DENIED,
+                reason=(
+                    "Typing in a shell or terminal is allowed only when the current request "
+                    "explicitly identifies that target and asks for text input."
+                ),
+                preview=title[:160],
+                raw_params=data,
+                status="denied",
             )
         denied = evaluate_text_for_denial(text)
         if denied is not None:
@@ -826,29 +1036,61 @@ def _build_proposal(data: dict[str, Any], *, allow_consented_commands: bool = Tr
                 reason=denied.reason, preview=title[:160], raw_params=data, status="denied",
             )
         notepad_only = is_notepad_window_title(title)
-        permission = PermissionLevel.SAFE if notepad_only else PermissionLevel.CONFIRMATION_REQUIRED
+        permission = (
+            PermissionLevel.CONFIRMATION_REQUIRED
+            if shell_target or not explicitly_requested
+            else PermissionLevel.SAFE
+        )
         if notepad_only:
+            target_check = (
+                "ULTRON waits briefly for a visible window and verifies it is the genuine Windows "
+                "Notepad process."
+            )
+        elif explicitly_requested:
+            target_check = "ULTRON waits briefly for and focuses one visible window matching this title."
+        else:
+            target_check = "ULTRON focuses exactly one visible window matching this title."
+        if shell_target:
             reason = (f"{ai_reason} — " if ai_reason else "") + (
-                "For Notepad-only writing, ULTRON waits briefly for a visible window and "
-                "verifies it is the genuine Windows Notepad process before pasting. This SAFE "
-                "action runs automatically when Require Permission Always is off; it replaces "
-                "the clipboard with the exact text shown below."
+                "The current request explicitly identifies this shell/terminal target. This action "
+                "always requires fresh approval, even when Require Permission Always is off. "
+                "For an integrated terminal, ensure the terminal pane is selected before approving. "
+                f"{target_check} ULTRON will paste the exact text shown below with Ctrl+V only; "
+                "it will not send Enter/Tab; the terminal input is pasted but not executed by ULTRON. "
+                "Existing clipboard contents are replaced."
+            )
+        elif explicitly_requested:
+            reason = (f"{ai_reason} — " if ai_reason else "") + (
+                "The current user request explicitly names this target and asks for text input. "
+                "This SAFE action can run automatically when Require Permission Always is off. "
+                f"{target_check} ULTRON places the exact text shown below on your Windows clipboard "
+                "and sends Ctrl+V; this replaces the current clipboard contents."
             )
         else:
             reason = (f"{ai_reason} — " if ai_reason else "") + (
-                "ULTRON will focus exactly one visible window matching this title, place the exact "
-                "text on your Windows clipboard, and send Ctrl+V after your approval. This replaces "
-                "the current clipboard contents. Shell windows are blocked."
+                "The current user request does not explicitly name this target and ask for text input, "
+                "so fresh approval is required. "
+                f"{target_check} ULTRON places the exact text shown below on your Windows clipboard "
+                "and sends Ctrl+V; this replaces the current clipboard contents."
             )
         return ActionProposal(
             action=action,
-            title="Write Text in Notepad" if notepad_only else "Type Text into Window",
+            title=(
+                "Write Text in Notepad"
+                if notepad_only
+                else ("Type Text into Terminal" if shell_target else "Type Text into Window")
+            ),
             permission=permission,
             reason=reason,
             preview=f"Target window: {title}\n\nExact text to paste:\n{text}",
             raw_params=data,
-            executor=lambda confirmed, value=text, target=title, only=notepad_only: type_into_window(
-                value, target, confirmed=confirmed, notepad_only=only,
+            executor=lambda confirmed, value=text, target=title, only=notepad_only, wait=explicitly_requested and not notepad_only, allow_terminal=shell_target: type_into_window(
+                value,
+                target,
+                confirmed=confirmed,
+                notepad_only=only,
+                wait_for_window=wait,
+                allow_shell=allow_terminal,
             ),
         )
 

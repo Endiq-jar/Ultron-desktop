@@ -2,7 +2,9 @@
 
 Screen images are returned in memory and are never saved by this module. Input actions
 are intentionally narrow, Windows-only, and require a fresh ``confirmed=True`` call.
-They do not elevate privileges or bypass Windows secure-desktop boundaries.
+Shell paste is reserved for explicitly requested, separately approved ``type_text`` actions;
+Enter/Tab remains blocked for shell windows. These actions do not elevate privileges or
+bypass Windows secure-desktop boundaries.
 """
 from __future__ import annotations
 
@@ -11,6 +13,7 @@ import ctypes
 import io
 import ntpath
 import os
+import re
 import time
 from typing import Any
 
@@ -20,13 +23,32 @@ from .file_io import MAX_IMAGE_BYTES, Attachment
 MAX_TYPED_CHARACTERS = 2_000
 _BLOCKED_SHELL_TITLE_PARTS = (
     "powershell", "command prompt", "cmd.exe", "git bash", "windows terminal", "terminal", "shell",
+    "wezterm", "alacritty", "kitty", "conemu", "cmder", "conhost", "openconsole", "mintty",
+    "putty", "mobaxterm", "securecrt", "bitvise", "cygwin", "msys2", "wsl", "ubuntu", "debian", "kali",
+    "hyper", "tabby", "ghostty", "terminus", "rio",
 )
 _BLOCKED_SHELL_TITLES = frozenset({"cmd", "pwsh", "powershell", "bash", "zsh", "wsl"})
+_NON_SHELL_APP_TITLE_SUFFIXES = frozenset({
+    "brave", "chrome", "chromium", "code", "edge", "excel", "firefox", "google chrome",
+    "microsoft edge", "microsoft excel", "microsoft powerpoint", "microsoft word", "mozilla firefox",
+    "notepad", "opera", "paint", "powerpoint", "vivaldi", "visual studio code", "vs code", "word",
+})
+_TERMINAL_PROCESS_NAMES = frozenset({
+    "alacritty.exe", "bash.exe", "bvssh.exe", "bvsshclient.exe", "cmd.exe", "cmder.exe",
+    "conhost.exe", "conemu.exe", "conemu64.exe", "cygwin.exe", "debian.exe", "ghostty.exe",
+    "hyper.exe", "kali.exe", "kitty.exe", "mintty.exe", "mobaxterm.exe", "msys.exe", "msys2.exe",
+    "openconsole.exe", "powershell.exe", "putty.exe", "pwsh.exe", "rio.exe", "securecrt.exe",
+    "tabby.exe", "terminus.exe", "ubuntu.exe", "wezterm.exe", "wezterm-gui.exe",
+    "windowsterminal.exe", "wsl.exe", "xshell.exe",
+})
 
 
 def is_shell_window_title(title: str) -> bool:
     """Return true when a target title identifies a command-shell window."""
     folded = (title or "").casefold().strip()
+    title_parts = re.split(r"\s+[-–—|]\s+", folded)
+    if len(title_parts) > 1 and title_parts[-1].strip() in _NON_SHELL_APP_TITLE_SUFFIXES:
+        return False
     return folded in _BLOCKED_SHELL_TITLES or any(part in folded for part in _BLOCKED_SHELL_TITLE_PARTS)
 
 
@@ -153,8 +175,8 @@ def is_notepad_window_title(title: str) -> bool:
     return folded == "notepad" or folded.endswith((" - notepad", " — notepad"))
 
 
-def _focus_notepad_window(user32: Any, window_title: str, *, timeout_s: float = 8.0) -> int:
-    """Wait briefly for Notepad to appear after an approved/explicit app launch."""
+def _focus_window_when_visible(user32: Any, window_title: str, *, timeout_s: float = 8.0) -> int:
+    """Wait briefly for a requested app window to appear after its launch."""
     deadline = time.monotonic() + timeout_s
     while True:
         try:
@@ -163,6 +185,11 @@ def _focus_notepad_window(user32: Any, window_title: str, *, timeout_s: float = 
             if not str(exc).startswith("No visible window matches") or time.monotonic() >= deadline:
                 raise
             time.sleep(0.1)
+
+
+def _focus_notepad_window(user32: Any, window_title: str, *, timeout_s: float = 8.0) -> int:
+    """Wait briefly for Notepad to appear after an approved/explicit app launch."""
+    return _focus_window_when_visible(user32, window_title, timeout_s=timeout_s)
 
 
 def _is_trusted_notepad_path(
@@ -237,6 +264,49 @@ def _is_trusted_notepad_process(user32: Any, hwnd: int) -> bool:
     return _is_trusted_notepad_path(image_path.value)
 
 
+def _is_known_terminal_image_path(image_path: str) -> bool:
+    executable = ntpath.basename(ntpath.normpath(image_path)).casefold()
+    return executable in _TERMINAL_PROCESS_NAMES
+
+
+def _is_terminal_process(user32: Any, hwnd: int) -> bool:
+    """Ensure a shell-looking window is owned by a known terminal process, not a browser tab."""
+    from ctypes import wintypes
+
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    process_id = wintypes.DWORD()
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    if not user32.GetWindowThreadProcessId(hwnd, ctypes.byref(process_id)) or not process_id.value:
+        return False
+
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    process_handle = kernel32.OpenProcess(0x1000, False, process_id.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not process_handle:
+        return False
+    try:
+        image_path = ctypes.create_unicode_buffer(32_768)
+        path_length = wintypes.DWORD(len(image_path))
+        if not kernel32.QueryFullProcessImageNameW(
+            process_handle, 0, image_path, ctypes.byref(path_length),
+        ):
+            return False
+    finally:
+        kernel32.CloseHandle(process_handle)
+    return _is_known_terminal_image_path(image_path.value)
+
+
 def _send_keyboard_events(user32: Any, events: list[tuple[int, int, int]]) -> bool:
     """Send a bounded list of (virtual-key, scan-code, flags) keyboard events."""
     from ctypes import wintypes
@@ -270,10 +340,10 @@ def _send_keyboard_events(user32: Any, events: list[tuple[int, int, int]]) -> bo
     return sent == len(input_events)
 
 
-def _validate_key_target(window_title: str) -> ActionResult | None:
+def _validate_key_target(window_title: str, *, allow_shell: bool = False) -> ActionResult | None:
     if not isinstance(window_title, str) or not window_title.strip() or len(window_title) > 160:
         return ActionResult(ok=False, message="A specific visible target window title is required.")
-    if is_shell_window_title(window_title):
+    if is_shell_window_title(window_title) and not allow_shell:
         return ActionResult(ok=False, message="ULTRON will not send GUI input to a command shell or terminal.")
     return None
 
@@ -344,28 +414,33 @@ def type_into_window(
     *,
     confirmed: bool = False,
     notepad_only: bool = False,
+    wait_for_window: bool = False,
+    allow_shell: bool = False,
 ) -> ActionResult:
-    """Paste bounded single-line literal text into one uniquely matched visible window."""
+    """Paste bounded literal text; shell targets require the proposal layer's approval gate."""
     if not confirmed:
         return ActionResult(ok=False, message="Typing requires explicit approval.")
     if not isinstance(text, str) or not text or len(text) > MAX_TYPED_CHARACTERS:
         return ActionResult(ok=False, message=f"Text must contain 1–{MAX_TYPED_CHARACTERS} characters.")
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
         return ActionResult(ok=False, message="Control characters are blocked; use an approved Enter/Tab action separately.")
-    invalid = _validate_key_target(window_title)
+    invalid = _validate_key_target(window_title, allow_shell=allow_shell)
     if invalid:
         return invalid
 
     try:
         user32 = _windows_user32()
         title = window_title.strip()
-        hwnd = (
-            _focus_notepad_window(user32, title)
-            if notepad_only
-            else _focus_target_window(user32, title)
-        )
+        if notepad_only:
+            hwnd = _focus_notepad_window(user32, title)
+        elif wait_for_window:
+            hwnd = _focus_window_when_visible(user32, title)
+        else:
+            hwnd = _focus_target_window(user32, title)
         if notepad_only and not _is_trusted_notepad_process(user32, hwnd):
             return ActionResult(ok=False, message="Automatic writing is limited to the genuine Windows Notepad process; no text was pasted.")
+        if allow_shell and is_shell_window_title(title) and not _is_terminal_process(user32, hwnd):
+            return ActionResult(ok=False, message="The selected window is not a recognized terminal process; no text was pasted.")
         if not _set_clipboard_unicode_text(text, hwnd):
             return ActionResult(ok=False, message="Could not place the requested text on the Windows clipboard; nothing was pasted.")
         if int(user32.GetForegroundWindow() or 0) != hwnd:
@@ -394,7 +469,7 @@ def type_into_window(
             ok=True,
             message=(
                 f"Sent Ctrl+V for {len(text)} character(s) to the approved foreground window. "
-                "Windows accepted the paste shortcut; the target app's contents were not read back."
+                "No Enter or Tab was sent; Windows accepted the paste shortcut, but the target app's contents were not read back."
             ),
         )
     except ValueError as exc:
@@ -402,7 +477,7 @@ def type_into_window(
     except (OSError, AttributeError, ctypes.ArgumentError) as exc:
         return ActionResult(
             ok=False,
-            message=f"Typing failed safely ({type(exc).__name__}); no shell command was run, and clipboard contents may have changed.",
+            message=f"Typing failed safely ({type(exc).__name__}); no Enter/Tab was sent, and clipboard contents may have changed.",
         )
 
 
