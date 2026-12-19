@@ -409,15 +409,26 @@ def test_notepad_open_and_write_action_array_keeps_order_and_verified_target(mon
 
 
 def test_notepad_path_check_rejects_spoofed_binaries() -> None:
-    assert desktop_control._is_trusted_notepad_path(r"C:\\Windows\\System32\\notepad.exe", r"C:\\Windows")
+    assert desktop_control._is_trusted_notepad_path(r"C:\Windows\System32\notepad.exe", r"C:\Windows")
     assert desktop_control._is_trusted_notepad_path(
-        r"C:\\Program Files\\WindowsApps\\Microsoft.WindowsNotepad_11.0_x64\\Notepad\\Notepad.exe",
-        r"C:\\Windows",
+        r"C:\Program Files\WindowsApps\Microsoft.WindowsNotepad_11.0_x64\Notepad\Notepad.exe",
+        r"C:\Windows",
     )
-    assert not desktop_control._is_trusted_notepad_path(r"C:\\Users\\Public\\notepad.exe", r"C:\\Windows")
+    assert not desktop_control._is_trusted_notepad_path(r"C:\Users\Public\notepad.exe", r"C:\Windows")
     assert not desktop_control._is_trusted_notepad_path(
-        r"C:\\Users\\Public\\WindowsApps\\Microsoft.WindowsNotepad_fake\\Notepad\\notepad.exe",
-        r"C:\\Windows",
+        r"C:\Users\Public\WindowsApps\Microsoft.WindowsNotepad_fake\Notepad\notepad.exe",
+        r"C:\Windows",
+    )
+
+
+def test_notepad_store_package_uses_native_program_files_on_32bit_python(monkeypatch) -> None:
+    monkeypatch.setenv("ProgramFiles", r"C:\Program Files (x86)")
+    monkeypatch.setenv("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    monkeypatch.setenv("ProgramW6432", r"C:\Program Files")
+
+    assert desktop_control._is_trusted_notepad_path(
+        r"C:\Program Files\WindowsApps\Microsoft.WindowsNotepad_11.0_x64\Notepad\Notepad.exe",
+        r"C:\Windows",
     )
 
 
@@ -451,12 +462,12 @@ def test_requested_app_waits_briefly_for_window_after_launch(monkeypatch) -> Non
 
 
 def test_terminal_process_path_allowlist_rejects_browser_spoof_titles() -> None:
-    assert desktop_control._is_known_terminal_image_path(r"C:\\Windows\\System32\\WindowsTerminal.exe")
-    assert desktop_control._is_known_terminal_image_path(r"C:\\Program Files\\PowerShell\\7\\pwsh.exe")
-    assert desktop_control._is_known_terminal_image_path(r"C:\\Tools\\WezTerm-gui.exe")
-    assert desktop_control._is_known_terminal_image_path(r"C:\\Tools\\Cmder.exe")
-    assert not desktop_control._is_known_terminal_image_path(r"C:\\Tools\\cmd-helper.exe")
-    assert not desktop_control._is_known_terminal_image_path(r"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe")
+    assert desktop_control._is_known_terminal_image_path(r"C:\Windows\System32\WindowsTerminal.exe")
+    assert desktop_control._is_known_terminal_image_path(r"C:\Program Files\PowerShell\7\pwsh.exe")
+    assert desktop_control._is_known_terminal_image_path(r"C:\Tools\WezTerm-gui.exe")
+    assert desktop_control._is_known_terminal_image_path(r"C:\Tools\Cmder.exe")
+    assert not desktop_control._is_known_terminal_image_path(r"C:\Tools\cmd-helper.exe")
+    assert not desktop_control._is_known_terminal_image_path(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
 
 
 def test_terminal_paste_requires_approved_shell_flag_and_never_sends_enter(monkeypatch) -> None:

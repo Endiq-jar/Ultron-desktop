@@ -205,23 +205,38 @@ def _is_trusted_notepad_path(
         ntpath.normcase(ntpath.join(windows_root, "SysWOW64", "notepad.exe")),
         ntpath.normcase(ntpath.join(windows_root, "notepad.exe")),
     }
-    program_files_root = ntpath.normcase(ntpath.normpath(
-        program_files
-        or os.environ.get("ProgramFiles")
-        or ntpath.join(ntpath.dirname(windows_root), "Program Files")
-    ))
-    windows_apps_root = ntpath.normcase(ntpath.join(program_files_root, "WindowsApps"))
-    try:
-        in_windows_apps = ntpath.commonpath((normalized_path, windows_apps_root)) == windows_apps_root
-    except ValueError:
-        in_windows_apps = False
-    relative_path = ntpath.relpath(normalized_path, windows_apps_root) if in_windows_apps else ""
-    package_parts = relative_path.split(ntpath.sep)
-    is_store_notepad = (
-        ntpath.basename(normalized_path) == "notepad.exe"
-        and len(package_parts) > 1
-        and package_parts[0].startswith("microsoft.windowsnotepad_")
-    )
+    if program_files:
+        program_files_roots = [program_files]
+    else:
+        # A 32-bit Python process on 64-bit Windows can see ProgramFiles as
+        # "Program Files (x86)" even though inbox Store packages live under the
+        # native Program Files directory. Check both environment roots and the
+        # Windows drive's conventional native location.
+        program_files_roots = [
+            os.environ.get("ProgramW6432"),
+            os.environ.get("ProgramFiles"),
+            os.environ.get("ProgramFiles(x86)"),
+            ntpath.join(ntpath.dirname(windows_root), "Program Files"),
+        ]
+    windows_apps_roots = {
+        ntpath.normcase(ntpath.join(ntpath.normcase(ntpath.normpath(root)), "WindowsApps"))
+        for root in program_files_roots
+        if root
+    }
+    is_store_notepad = False
+    if ntpath.basename(normalized_path) == "notepad.exe":
+        for windows_apps_root in windows_apps_roots:
+            try:
+                in_windows_apps = ntpath.commonpath((normalized_path, windows_apps_root)) == windows_apps_root
+            except ValueError:
+                continue
+            if not in_windows_apps:
+                continue
+            relative_path = ntpath.relpath(normalized_path, windows_apps_root)
+            package_parts = relative_path.split(ntpath.sep)
+            if len(package_parts) > 1 and package_parts[0].startswith("microsoft.windowsnotepad_"):
+                is_store_notepad = True
+                break
     return normalized_path in trusted_locations or is_store_notepad
 
 
