@@ -9,4 +9,4 @@ from ultroncli.ai.base import (CompletionResult, ProviderBase,  # noqa: F401
 from ultroncli.ai.manager import AIProviderManager, get_manager  # noqa: F401
 from ultroncli.ai.router import IntelligentRouter  # noqa: F401
 
-PROVIDER_NAMES = ["gemini", "groq", "openrouter", "nvidia", "arena", "mock"]
+PROVIDER_NAMES = ["gemini", "groq", "openrouter", "nvidia", "mock"]

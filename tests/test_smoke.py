@@ -323,6 +323,32 @@ class TestResearchOffline(unittest.TestCase):
         self.assertIn("T", out)
         self.assertIn("https://x.test", out)
 
+    def test_bing_parser_and_url_unwrap(self):
+        # Bing HTML fallback (web_search works where DuckDuckGo is
+        # blocked): b_algo blocks parse, /ck/a redirects unwrap
+        import base64
+        from ultroncli.modules.research import _BingParser, _clean_bing_url
+        target = "https://example.com/page?q=1"
+        enc = base64.urlsafe_b64encode(target.encode()).decode().rstrip("=")
+        html = (
+            '<li class="b_algo"><div class="b_title"><h2>'
+            f'<a href="https://www.bing.com/ck/a?!&&p=x&u=a1{enc}">'
+            "Example Title</a></h2></div>"
+            '<div class="b_caption"><p>Some snippet text.</p></div></li>'
+            '<li class="b_algo"><h2><a href="https://direct.example.org/x">'
+            "Second</a></h2><p>snip2</p></li>")
+        p = _BingParser()
+        p.feed(html)
+        self.assertEqual(len(p.results), 2)
+        self.assertEqual(p.results[0]["title"], "Example Title")
+        # /ck/a redirects unwrap to the real target
+        self.assertEqual(_clean_bing_url(p.results[0]["url"]), target)
+        self.assertEqual(p.results[0]["snippet"], "Some snippet text.")
+        self.assertEqual(p.results[1]["url"], "https://direct.example.org/x")
+        self.assertEqual(p.results[1]["snippet"], "snip2")
+        # non-redirect URLs pass through unchanged
+        self.assertEqual(_clean_bing_url(target), target)
+
     def test_footprint_templates(self):
         from ultroncli.modules.footprint import removal_templates, status_summary
         r = removal_templates({"name": "John Doe", "email": "j@d.test"})

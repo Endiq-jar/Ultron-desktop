@@ -77,9 +77,6 @@ _STATIC: Dict[str, Dict[str, set]] = {
         "poolside/laguna-xs-2.1": {"tools", "stream"},
         "stepfun-ai/step-5-preview": {"tools", "stream"},
     },
-    "arena": {
-        "arena-auto": {"tools", "stream", "coding"},
-    },
     "mock": {"mock-1": {"tools", "stream"}},
 }
 
@@ -117,7 +114,24 @@ class ModelCapabilityRegistry:
                 ttl_hours: float = 24.0) -> None:
         if not models:
             return
-        self._live[provider_name] = models
+        # normalize ids: Google's /models returns "models/gemini-..."
+        # which would never match the static catalog or score keys and
+        # produced duplicate/dead entries in every walk
+        clean: List[Dict[str, Any]] = []
+        seen: set = set()
+        for m in models:
+            mid = str((m or {}).get("id") or "").strip()
+            if mid.startswith("models/"):
+                m = dict(m)
+                mid = mid[len("models/"):]
+                m["id"] = mid
+            if not mid or mid in seen:
+                continue
+            seen.add(mid)
+            clean.append(m)
+        if not clean:
+            return
+        self._live[provider_name] = clean
         self._live_ts[provider_name] = time.time()
         self._save()
 
@@ -155,6 +169,15 @@ class ModelCapabilityRegistry:
         return "free" in self.capabilities(provider, model)
 
     # -------------------------------------------------------- test scores
+    def dead_models(self, provider: str) -> set:
+        """Models marked 'retired' by a permanent error (410, terms
+        gated, tool calling unsupported, model id gone) - the failover
+        walk skips these instead of repeating the same failure."""
+        per = self._scores.get(provider) or {}
+        return {m for m, s in per.items()
+                if isinstance(s, dict) and not s.get("ok")
+                and s.get("error") == "retired"}
+
     def record_score(self, provider: str, model: str, ok: bool,
                      latency_ms: int, error: str = "") -> None:
         """Store one 'Test models' result (persisted to UData/cache)."""

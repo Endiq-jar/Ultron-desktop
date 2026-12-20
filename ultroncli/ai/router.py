@@ -23,15 +23,15 @@ from ultroncli.ai.registry import ModelCapabilityRegistry
 # provider cascade (spec order): try every model of one provider before
 # moving to the next - unconfigured providers are skipped automatically
 DEFAULT_FALLBACK_ORDER: List[str] = [
-    "gemini", "groq", "openrouter", "nvidia", "arena"]
+    "gemini", "groq", "openrouter", "nvidia"]
 
 # task type -> preferred provider (used when routing.strategy = "task")
 DEFAULT_PREFERENCES: Dict[str, str] = {
     "conversation": "groq",
     "reasoning": "gemini",
     "planning": "gemini",
-    "coding": "arena",
-    "repo_analysis": "arena",
+    "coding": "nvidia",
+    "repo_analysis": "nvidia",
     "debugging": "gemini",
     "code_explanation": "groq",
     "vision": "gemini",
@@ -232,8 +232,8 @@ class IntelligentRouter:
             reason = (f"task type '{ptype}', complexity "
                       f"{analysis['complexity']}/5 -> prefers {ordered[0]}")
         else:
-            # cascade: the user's chain (gemini -> nvidia -> groq ->
-            # openrouter -> arena), unconfigured providers skipped; the
+            # cascade: the user's chain (gemini -> groq -> openrouter ->
+            # nvidia), unconfigured providers skipped; the
             # UI-selected default provider leads when it is configured
             chain = [p for p in (self.routing.get("fallback_order")
                                  or DEFAULT_FALLBACK_ORDER)

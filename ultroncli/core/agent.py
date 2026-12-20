@@ -83,6 +83,7 @@ class Agent:
                 tool_calls: List[Dict[str, Any]] = []
                 buffer: List[str] = []
                 error: Optional[str] = None
+                msg_sig = ""
 
                 events = providers.chat_stream(
                     history, tools=tools.tool_schemas(), cfg=self.cfg,
@@ -99,6 +100,7 @@ class Agent:
                         emit(ev)
                     elif ev.get("type") == "end":
                         tool_calls = ev.get("tool_calls") or []
+                        msg_sig = str(ev.get("thought_signature") or "")
                         if ev.get("provider") or ev.get("model"):
                             emit({"type": "route_done",
                                   "provider": ev.get("provider", ""),
@@ -123,6 +125,10 @@ class Agent:
                 assistant: Dict[str, Any] = {"role": "assistant", "content": text or None}
                 if tool_calls:
                     assistant["tool_calls"] = tool_calls
+                if msg_sig:
+                    # Gemini thought signature at message level too -
+                    # the replay round needs it to avoid HTTP 400
+                    assistant["thought_signature"] = msg_sig
                 history.append(assistant)
 
                 if not tool_calls:

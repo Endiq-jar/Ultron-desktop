@@ -27,7 +27,7 @@ grows with you" - learning loop).
     │   ai/ router layer   │   │         core/tools.py             │
     │ AIProviderManager    │   │  50 tools: shell, files, web,      │
     │ Gemini Groq OpenRouter│  │  browser, TaskBolt, slides,        │
-    │ NVIDIA NIM Arena mock│   │  installs, code, docs, research,   │
+    │ NVIDIA NIM mock      │   │  installs, code, docs, research,   │
     │ router failover      │   │  footprint, skills, memory,        │
     │ health/quota/validator│  │  + 16 pc_*/task_* (permission gate)│
     │ core/providers.py    │   └───────────┬───────────────────────┘
@@ -77,7 +77,7 @@ grows with you" - learning loop).
    each task knowing what it already learned.
 
 ### Providers & routing
-Five providers speak OpenAI-compatible chat completions with streaming +
+Four providers speak OpenAI-compatible chat completions with streaming +
 tool calls (see [`docs/providers.md`](docs/providers.md)):
 
 | Provider | Base URL | Default model |
@@ -86,10 +86,9 @@ tool calls (see [`docs/providers.md`](docs/providers.md)):
 | Groq | `https://api.groq.com/openai/v1` | `openai/gpt-oss-120b` |
 | OpenRouter | `https://openrouter.ai/api/v1` | `z-ai/glm-5.3:free` |
 | NVIDIA NIM | `https://integrate.api.nvidia.com/v1` | `nvidia/nemotron-3-ultra-550b-a55b` |
-| Arena AI | `https://api.arena.ai/v1` | `arena-auto` |
 
 `ai/manager.py` (`get_manager()`) routes each request by task type
-(chat→Groq, reasoning/planning→Gemini, repo analysis→Arena, experiments→
+(chat→Groq, reasoning/planning→Gemini, repo analysis→NIM, experiments→
 NIM), monitors health/latency/tokens/quota, and fails over within a
 bounded attempt count — context preserved, no silent paid switches.
 `core/providers.py` stays as the backward-compatible facade

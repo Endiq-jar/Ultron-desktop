@@ -34,6 +34,7 @@ class _FakeState:
         self.fail_auth = set()         # provider tags whose key is rejected
         self.fail_credit = set()       # provider tags with no credits
         self.fail_eol = set()          # model ids that are retired (410)
+        self.fail_terms = set()        # model ids gated (400 terms)
         self.chunked = True
 
 
@@ -84,6 +85,12 @@ class _FakeHandler(BaseHTTPRequestHandler):
                 "message": "The model has reached its end of life and "
                            "is no longer available."}}).encode()
             status = 410
+        elif (STATE.fail_terms and
+              STATE.requests[-1].get("model") in STATE.fail_terms):
+            body = json.dumps({"error": {
+                "message": "This model requires terms acceptance at "
+                           "https://example.com/terms"}}).encode()
+            status = 400
         elif STATE.mode == "error500":
             body = json.dumps({"error": {"message": "internal boom"}}).encode()
             status = 500
@@ -139,7 +146,9 @@ class _FakeHandler(BaseHTTPRequestHandler):
     def _sse_bytes(req) -> bytes:
         if STATE.use_tools:
             chunks = [
-                {"choices": [{"delta": {"tool_calls": [{
+                {"choices": [{"delta": {
+                    "thought_signature": "msg-sig-1",
+                    "tool_calls": [{
                     "index": 0, "id": "call_9",
                     "thought_signature": "sig-abc",
                     "function": {"name": "list_dir",
@@ -193,6 +202,7 @@ class FakeAPIServer(unittest.TestCase):
         STATE.fail_auth = set()
         STATE.fail_credit = set()
         STATE.fail_eol = set()
+        STATE.fail_terms = set()
         # canonical fake catalog: registry.refresh() REPLACES the live
         # list, so a narrowed STATE.models from an earlier class would
         # shrink the sweep pool to one model
@@ -327,11 +337,12 @@ class TestProviderClients(FakeAPIServer):
         self.assertEqual(st.quota_remaining, 0)
         self.assertFalse(st.healthy)   # 429 -> quota exhausted window
 
-    def test_five_provider_classes_exist(self):
+    def test_four_provider_classes_exist(self):
         from ultroncli.ai.providers5 import PROVIDER_CLASSES
-        for name in ("gemini", "groq", "openrouter", "nvidia", "arena",
-                     "mock"):
+        for name in ("gemini", "groq", "openrouter", "nvidia", "mock"):
             self.assertIn(name, PROVIDER_CLASSES)
+        # the Arena provider was removed from the product
+        self.assertNotIn("arena", PROVIDER_CLASSES)
         # capability declarations
         g = PROVIDER_CLASSES["gemini"]
         self.assertIn("vision", g.capabilities)
@@ -341,7 +352,67 @@ class TestProviderClients(FakeAPIServer):
                         .default_model.endswith(":free"))
         self.assertIn("integrate.api.nvidia.com",
                       PROVIDER_CLASSES["nvidia"].default_base_url)
-        self.assertEqual(PROVIDER_CLASSES["arena"].default_model, "arena-auto")
+        # arena is gone from every registry too
+        from ultroncli.ai import PROVIDER_NAMES
+        from ultroncli.ai.router import DEFAULT_FALLBACK_ORDER
+        from ultroncli.config import DEFAULTS, ENV_KEY_MAP
+        self.assertNotIn("arena", PROVIDER_NAMES)
+        self.assertNotIn("arena", DEFAULTS["providers"])
+        self.assertNotIn("arena", DEFAULTS["routing"]["fallback_order"])
+        self.assertNotIn("arena", DEFAULT_FALLBACK_ORDER)
+        self.assertNotIn("ARENA_API_KEY", ENV_KEY_MAP)
+        # logos: no arena entry in the UI either
+        import re as _re
+        from pathlib import Path as _P
+        js = (_P(__file__).parent.parent
+              / "ultroncli" / "server" / "static" / "app.js").read_text(
+                  encoding="utf-8")
+        m = _re.search(r"const PROVIDER_LOGOS = \{(.*?)\};", js, _re.S)
+        self.assertNotIn("arena", m.group(1))
+
+    def test_google_thought_signature_sentinel(self):
+        # replaying an UNSIGNED tool call on Gemini must carry Google's
+        # documented sentinel, or the next round dies with HTTP 400
+        from ultroncli.ai.base import _GOOGLE_SENTINEL, _google_signed
+        unsigned = {"role": "assistant", "content": None,
+                    "tool_calls": [{"id": "c1", "type": "function",
+                                    "function": {"name": "web_search",
+                                                 "arguments": "{}"}}]}
+        out = _google_signed(unsigned)
+        ec = out["tool_calls"][0]["extra_content"]["google"]
+        self.assertEqual(ec["thought_signature"], _GOOGLE_SENTINEL)
+        # original history dict is not mutated
+        self.assertNotIn("extra_content", unsigned["tool_calls"][0])
+        # a real signature is preserved verbatim (never overridden)
+        signed = {"role": "assistant", "content": None,
+                  "tool_calls": [{"id": "c1", "type": "function",
+                                  "thought_signature": "REAL-SIG",
+                                  "function": {"name": "x",
+                                               "arguments": "{}"}}]}
+        out2 = _google_signed(signed)
+        self.assertEqual(
+            out2["tool_calls"][0]["extra_content"]["google"]
+            ["thought_signature"], "REAL-SIG")
+        # non-tool messages pass through untouched
+        user = {"role": "user", "content": "hi"}
+        self.assertIs(_google_signed(user), user)
+
+    def test_only_gemini_rewrites_messages(self):
+        # the sentinel injection is gemini-only - other providers must
+        # never see the extra_content field
+        from ultroncli.ai.providers5 import GeminiProvider, GroqProvider
+        msgs = [{"role": "assistant", "content": None,
+                 "tool_calls": [{"id": "c1", "type": "function",
+                                 "function": {"name": "x",
+                                              "arguments": "{}"}}]}]
+        g = GeminiProvider()
+        p = g._payload(msgs, None, "gemini-3.8-flash", 100, 0.4, True)
+        self.assertIn("extra_content",
+                      p["messages"][0]["tool_calls"][0])
+        q = GroqProvider()
+        p2 = q._payload(msgs, None, "openai/gpt-oss-120b", 100, 0.4, True)
+        self.assertNotIn("extra_content",
+                         p2["messages"][0]["tool_calls"][0])
 
 
 # ==========================================================================
@@ -471,19 +542,31 @@ class TestFailover(FakeAPIServer):
     def test_model_sweep_ranks_models(self):
         mgr = self._manager(("alpha",))
         mgr.registry.refresh("alpha", [{"id": "fake-model-1"},
-                                       {"id": "fake-model-2"}])
+                                       {"id": "fake-model-2"},
+                                       {"id": "fake-model-3"}])
         STATE.mode = "ok"
-        d = mgr.test_models("alpha")
+        STATE.models = [{"id": "fake-model-1", "owned_by": "test"},
+                        {"id": "fake-model-2", "owned_by": "test"},
+                        {"id": "fake-model-3", "owned_by": "test"}]
+        d = mgr.test_models("alpha", limit=2)
         self.assertTrue(d["ok"], d)
         self.assertGreaterEqual(d["tested"], 2)
         self.assertEqual(len(d["ranked"]), d["tested"])
-        self.assertEqual(d["ranked"][0], "fake-model-1")  # configured first
+        # the configured model is always part of the sweep
+        self.assertIn("fake-model-1", d["ranked"])
         sc = mgr.registry.scores("alpha")
         self.assertIn("fake-model-1", sc)
         self.assertTrue(sc["fake-model-1"]["ok"])
-        # ranked (tested) models are now preferred by the selector
-        self.assertEqual(
-            mgr.registry.rank_models("alpha", "tools")[0], "fake-model-1")
+        # tested models are preferred by the selector over an untested
+        # one (fake-model-99 is added after the sweep, never tested)
+        mgr.registry.refresh("alpha", [{"id": "fake-model-1"},
+                                       {"id": "fake-model-2"},
+                                       {"id": "fake-model-3"},
+                                       {"id": "fake-model-99"}])
+        ranked = mgr.registry.rank_models("alpha", "tools")
+        self.assertEqual(ranked[-1], "fake-model-99")
+        self.assertIn(ranked[0], ("fake-model-1", "fake-model-2",
+                                  "fake-model-3"))
 
     def test_refresh_all_models_pulls_full_catalogs(self):
         mgr = self._manager(("alpha", "beta"))
@@ -525,13 +608,13 @@ class TestFailover(FakeAPIServer):
         # configs written by older builds keep their old cascade forever
         # (saved values override defaults) - load_config must upgrade
         # the known stale chains to gemini -> groq -> openrouter ->
-        # nvidia -> arena, and lift the old 3-provider cap so the full
-        # chain is actually walkable
+        # nvidia, strip the removed Arena provider, and lift the old
+        # 3-provider cap so the full chain is actually walkable
         import json as _json
         from pathlib import Path
         from ultroncli import config as cfgmod
         cpath = Path(_TMP) / "config.json"
-        expect = ["gemini", "groq", "openrouter", "nvidia", "arena"]
+        expect = ["gemini", "groq", "openrouter", "nvidia"]
         for stale in (["openrouter", "gemini"],
                       ["gemini", "nvidia", "groq", "openrouter", "arena"]):
             try:
@@ -541,21 +624,44 @@ class TestFailover(FakeAPIServer):
                 cfgmod.invalidate_cache()
                 cfg = cfgmod.load_config()
                 self.assertEqual(cfg["routing"]["fallback_order"], expect)
-                self.assertEqual(cfg["routing"]["max_failover_attempts"], 5)
+                self.assertEqual(cfg["routing"]["max_failover_attempts"], 4)
             finally:
                 if cpath.exists():
                     cpath.unlink()
                 cfgmod.invalidate_cache()
-        # a CURRENT chain is left alone (user choice is respected)
+        # a custom chain without arena is left alone (user choice is
+        # respected); arena itself is stripped from any saved chain
+        for custom, cleaned in ((["openrouter", "nvidia"],
+                                 ["openrouter", "nvidia"]),
+                                (["arena", "gemini"], ["gemini"])):
+            try:
+                cpath.write_text(_json.dumps(
+                    {"routing": {"fallback_order": custom,
+                                 "max_failover_attempts": 2}}))
+                cfgmod.invalidate_cache()
+                cfg = cfgmod.load_config()
+                self.assertEqual(cfg["routing"]["fallback_order"], cleaned)
+                self.assertEqual(cfg["routing"]["max_failover_attempts"], 2)
+            finally:
+                if cpath.exists():
+                    cpath.unlink()
+                cfgmod.invalidate_cache()
+        # saved arena provider block / task preference are dropped too
         try:
             cpath.write_text(_json.dumps(
-                {"routing": {"fallback_order": ["arena", "gemini"],
-                             "max_failover_attempts": 2}}))
+                {"providers": {"arena": {"label": "Arena AI",
+                                         "api_key": "sk-old"}},
+                 "routing": {"fallback_order": ["arena", "gemini"],
+                             "preferences": {"coding": "arena",
+                                             "planning": "gemini"}}}))
             cfgmod.invalidate_cache()
             cfg = cfgmod.load_config()
-            self.assertEqual(cfg["routing"]["fallback_order"],
-                             ["arena", "gemini"])
-            self.assertEqual(cfg["routing"]["max_failover_attempts"], 2)
+            self.assertNotIn("arena", cfg.get("providers", {}))
+            self.assertEqual(cfg["routing"]["fallback_order"], ["gemini"])
+            self.assertEqual(cfg["routing"]["preferences"]["coding"],
+                             "nvidia")     # built-in default for coding
+            self.assertEqual(cfg["routing"]["preferences"]["planning"],
+                             "gemini")     # untouched
         finally:
             if cpath.exists():
                 cpath.unlink()
@@ -614,6 +720,9 @@ class TestFailover(FakeAPIServer):
         mgr = self._manager(("alpha",))
         mgr.registry.refresh("alpha", [{"id": "fake-model-1"},
                                        {"id": "fake-model-2"}])
+        # reset any score an earlier test left behind so the 410 path
+        # genuinely fires here (a dead model would be skipped instead)
+        mgr.registry.record_score("alpha", "fake-model-1", True, 0)
         STATE.mode = "ok"
         STATE.fail_eol = {"fake-model-1"}
         events = list(mgr.stream([{"role": "user", "content": "hi"}],
@@ -627,6 +736,66 @@ class TestFailover(FakeAPIServer):
         # the dead model is now ranked LAST (tested-fail bucket)
         ranked = mgr.registry.rank_models("alpha", "tools")
         self.assertEqual(ranked[-1], "fake-model-1")
+
+    def test_permanent_model_error_retires_and_is_skipped(self):
+        # "requires terms acceptance" (gated model) must mark the model
+        # dead AND the next walk must not retry it - the fix for the
+        # failure storm where every attempt repeated the same dead chain
+        mgr = self._manager(("alpha",))
+        mgr.registry.refresh("alpha", [{"id": "fake-model-1"},
+                                       {"id": "fake-model-2"}])
+        # reset any score an earlier test left behind so this test
+        # genuinely exercises the permanent-failure path
+        mgr.registry.record_score("alpha", "fake-model-1", True, 0)
+        STATE.mode = "ok"
+        STATE.fail_terms = {"fake-model-1"}
+        events = list(mgr.stream([{"role": "user", "content": "hi"}],
+                                 provider=""))
+        self.assertTrue([e for e in events if e["type"] == "end"],
+                        [e for e in events if e["type"] == "error"])
+        sc = mgr.registry.scores("alpha")
+        self.assertIn("fake-model-1", sc)
+        self.assertEqual(sc["fake-model-1"]["error"], "retired")
+        self.assertIn("fake-model-1", mgr.registry.dead_models("alpha"))
+        # second conversation: the gated model is skipped entirely
+        STATE.requests.clear()
+        events2 = list(mgr.stream([{"role": "user", "content": "hi again"}],
+                                  provider=""))
+        self.assertTrue([e for e in events2 if e["type"] == "end"],
+                        [e for e in events2 if e["type"] == "error"])
+        tried = [r.get("model") for r in STATE.requests]
+        self.assertNotIn("fake-model-1", tried, tried)
+        self.assertIn("fake-model-2", tried, tried)
+
+    def test_models_prefix_normalized_on_refresh(self):
+        # Google's /models returns "models/gemini-..." ids - they must
+        # be normalized so they match the static catalog and score keys
+        mgr = self._manager(("alpha",))
+        mgr.registry.refresh("alpha", [{"id": "models/gemini-x"},
+                                       {"id": "models/gemini-x"},
+                                       {"id": "bare-model"}])
+        known = mgr.registry.known_models("alpha")
+        self.assertIn("gemini-x", known)
+        self.assertNotIn("models/gemini-x", known)
+        self.assertEqual(known.count("gemini-x"), 1)
+        self.assertIn("bare-model", known)
+
+    def test_message_level_thought_signature_on_end_event(self):
+        # some gateways attach the signature at message level instead
+        # of per tool call - it must reach the end event (and history)
+        STATE.use_tools = True
+        try:
+            mgr = self._manager(("alpha",))
+            tools = [{"type": "function", "function": {"name": "list_dir"}}]
+            events = list(mgr.stream_one([{"role": "user", "content": "x"}],
+                                         "alpha", tools=tools))
+            end = [e for e in events if e["type"] == "end"][0]
+            self.assertEqual(end.get("thought_signature"), "msg-sig-1")
+            # per-call signature still wins where present
+            self.assertEqual(end["tool_calls"][0].get("thought_signature"),
+                             "sig-abc")
+        finally:
+            STATE.use_tools = False
 
     def test_complete_failover_json_validation(self):
         STATE.mode = "invalid"   # alpha returns HTML -> invalid output
@@ -664,8 +833,8 @@ class TestRouter(FakeAPIServer):
     def test_default_preference_table(self):
         from ultroncli.ai.router import DEFAULT_PREFERENCES
         expected = {"conversation": "groq", "reasoning": "gemini",
-                    "planning": "gemini", "coding": "arena",
-                    "repo_analysis": "arena", "debugging": "gemini",
+                    "planning": "gemini", "coding": "nvidia",
+                    "repo_analysis": "nvidia", "debugging": "gemini",
                     "code_explanation": "groq", "vision": "gemini",
                     "transcription": "groq", "experiment": "nvidia",
                     "alternative": "openrouter", "tool_selection": "gemini",
@@ -674,19 +843,19 @@ class TestRouter(FakeAPIServer):
             self.assertEqual(DEFAULT_PREFERENCES[k], v, k)
 
     def test_cascade_order(self):
-        # gemini -> nvidia -> groq -> openrouter -> arena (unconfigured
+        # gemini -> groq -> openrouter -> nvidia (unconfigured
         # skipped), default provider (gemini) leads
-        cfg = self._cfg(("gemini", "nvidia", "groq", "openrouter", "arena"))
+        cfg = self._cfg(("gemini", "nvidia", "groq", "openrouter"))
         from ultroncli.ai.manager import AIProviderManager
         mgr = AIProviderManager(cfg)
         d = mgr.route("hello there", purpose="conversation")
         self.assertEqual(d.provider, "gemini")
         self.assertEqual(d.candidates,
-                         ["gemini", "groq", "openrouter", "nvidia", "arena"])
+                         ["gemini", "groq", "openrouter", "nvidia"])
         # task type no longer changes the provider order in cascade mode
         d = mgr.route("refactor this repository", purpose="repo_analysis")
         self.assertEqual(d.candidates,
-                         ["gemini", "groq", "openrouter", "nvidia", "arena"])
+                         ["gemini", "groq", "openrouter", "nvidia"])
 
     def test_cascade_skips_unconfigured(self):
         cfg = self._cfg(("groq", "openrouter"))   # provider = groq (lead)
@@ -696,7 +865,7 @@ class TestRouter(FakeAPIServer):
         self.assertEqual(d.candidates, ["groq", "openrouter"])
 
     def test_task_strategy_uses_preference_table(self):
-        cfg = self._cfg(("gemini", "groq", "arena", "nvidia", "openrouter"),
+        cfg = self._cfg(("gemini", "groq", "nvidia", "openrouter"),
                         routing={"strategy": "task"})
         from ultroncli.ai.manager import AIProviderManager
         mgr = AIProviderManager(cfg)
@@ -705,7 +874,7 @@ class TestRouter(FakeAPIServer):
         d = mgr.route("deep multi-step planning problem", purpose="planning")
         self.assertEqual(d.provider, "gemini")
         d = mgr.route("refactor this repository", purpose="repo_analysis")
-        self.assertEqual(d.provider, "arena")
+        self.assertEqual(d.provider, "nvidia")
         d = mgr.route("try nemotron for this experiment", purpose="experiment")
         self.assertEqual(d.provider, "nvidia")
 

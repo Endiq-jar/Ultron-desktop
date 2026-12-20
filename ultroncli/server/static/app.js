@@ -724,7 +724,6 @@ const PROVIDER_LOGOS = {
   groq: "icons/groq.svg",
   openrouter: "icons/openrouter.svg",
   nvidia: "icons/nvidia.png",
-  arena: "icons/arena.svg",
   mock: "icons/bot.png",
 };
 function providerLogo(name) {

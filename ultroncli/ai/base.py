@@ -100,8 +100,8 @@ class ProviderBase:
 
     def headers(self) -> Dict[str, str]:
         h = {"Content-Type": "application/json",
-             # Cloudflare 1010-bans urllib's default Python UA (Groq and
-             # Arena both sit behind it) - send a normal client signature
+             # Cloudflare 1010-bans urllib's default Python UA (Groq
+             # sits behind it) - send a normal client signature
              "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64; "
                             "rv:131.0) Gecko/20100101 Firefox/131.0 "
                             "UltronCLI/1.0")}
@@ -209,7 +209,7 @@ class ProviderBase:
 
 _NON_CHAT_RE = re.compile(
     # generic non-chat services
-    r"embed|rerank|whisper|transcribe|tts|lyria|music|moderation|"
+    r"embed|rerank|whisper|transcribe|tts|orpheus|lyria|music|moderation|"
     r"reward|parse|prompt-guard|guard-|score|safety|"
     # gemini live/audio-only (WebSocket bidiGenerateContent only)
     r"native-audio|[-_]live([-_.]|$)|live-translate|"
@@ -218,6 +218,68 @@ _NON_CHAT_RE = re.compile(
     r"aqa|nano-banana|-image|"
     # nvidia catalogue junk: code-completion / NER / PII classifiers
     r"starcoder|gliner|pii", re.I)
+
+
+# ------------------------------------------------------- thought signatures
+# Google's OpenAI-compatible endpoint attaches an opaque per-tool-call
+# token (extra_content.google.thought_signature) and REJECTS any replayed
+# functionCall part without one: HTTP 400 "Function call is missing a
+# thought_signature in functionCall parts". Signatures must survive
+# streaming capture, history persistence, and cross-model failover.
+_GOOGLE_SENTINEL = "skip_thought_signature_validator"
+
+
+def _sig_of(tc: Any) -> str:
+    """Read a thought signature from any known wire location."""
+    if not isinstance(tc, dict):
+        return ""
+    sig = tc.get("thought_signature") or ""
+    if not sig:
+        try:
+            sig = ((tc.get("extra_content") or {}).get("google")
+                   or {}).get("thought_signature") or ""
+        except Exception:
+            sig = ""
+    if not sig:
+        sig = (tc.get("function") or {}).get("thought_signature") or ""
+    return str(sig)
+
+
+def _google_signed(msg: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensure every assistant tool call carries a thought signature.
+
+    Real signatures are normalized into the location Google reads
+    (extra_content.google.thought_signature). Unsigned parts - e.g. a
+    tool call produced by another provider/model before a failover
+    landed on Gemini - get Google's documented sentinel, which the
+    validator accepts in place of a real signature. Only Gemini's own
+    provider applies this; other endpoints never see the extra field.
+    """
+    tcs = msg.get("tool_calls")
+    if msg.get("role") != "assistant" or not tcs:
+        return msg
+    out: List[Any] = []
+    changed = False
+    for tc in tcs:
+        if not isinstance(tc, dict):
+            out.append(tc)
+            continue
+        want = _sig_of(tc) or _GOOGLE_SENTINEL
+        ec = dict(tc.get("extra_content") or {})
+        g = ec.get("google") or {}
+        if not isinstance(g, dict):
+            g = {}
+        if g.get("thought_signature") != want:
+            ec["google"] = {**g, "thought_signature": want}
+            tc = dict(tc)
+            tc["extra_content"] = ec
+            changed = True
+        out.append(tc)
+    if not changed:
+        return msg
+    m = dict(msg)
+    m["tool_calls"] = out
+    return m
 
 
 def _http_detail(err: urllib.error.HTTPError) -> str:
@@ -240,7 +302,7 @@ def _http_detail(err: urllib.error.HTTPError) -> str:
 
 
 # --------------------------------------------------------------------------
-# OpenAI-compatible implementation (Gemini, Groq, OpenRouter, NIM, Arena)
+# OpenAI-compatible implementation (Gemini, Groq, OpenRouter, NIM)
 # --------------------------------------------------------------------------
 
 class OpenAICompatProvider(ProviderBase):
@@ -257,6 +319,7 @@ class OpenAICompatProvider(ProviderBase):
         finish: Optional[str] = None
         usage = Usage()
         got_any = False
+        msg_sig = ""
         with resp:
             for raw in resp:
                 line = raw.decode("utf-8", "replace").strip()
@@ -276,6 +339,11 @@ class OpenAICompatProvider(ProviderBase):
                     continue
                 choice = choices[0]
                 delta = choice.get("delta") or {}
+                # message-level thought signature (some gateways attach
+                # it here instead of per tool call) - first non-empty wins
+                if not msg_sig:
+                    msg_sig = str(delta.get("thought_signature")
+                                  or choice.get("thought_signature") or "")
                 text = delta.get("content")
                 if text:
                     got_any = True
@@ -327,9 +395,16 @@ class OpenAICompatProvider(ProviderBase):
             }
             tc_out.update(acc.get("extra") or {})
             tool_calls.append(tc_out)
+        # reattach a message-level signature so the next round's replay
+        # does not400 ("Function call is missing a thought_signature")
+        if msg_sig:
+            for tc in tool_calls:
+                if not _sig_of(tc):
+                    tc["thought_signature"] = msg_sig
         yield {"type": "end", "finish": finish, "tool_calls": tool_calls,
                "usage": usage.to_dict(), "model": payload.get("model", ""),
-               "provider": self.name}
+               "provider": self.name,
+               **({"thought_signature": msg_sig} if msg_sig else {})}
 
     def stream(self, messages, tools=None, model=None, max_tokens=4096,
                temperature=0.4, timeout=180.0):
@@ -382,6 +457,11 @@ class OpenAICompatProvider(ProviderBase):
                 if k not in ("id", "type", "function") and v is not None:
                     tc_out[k] = v
             tool_calls.append(tc_out)
+        msg_sig = str(msg.get("thought_signature") or "")
+        if msg_sig:
+            for tc in tool_calls:
+                if not _sig_of(tc):
+                    tc["thought_signature"] = msg_sig
         return CompletionResult(
             text=msg.get("content") or "",
             provider=self.name,
@@ -395,6 +475,13 @@ class OpenAICompatProvider(ProviderBase):
 
     def _payload(self, messages, tools, model, max_tokens, temperature,
                  stream: bool) -> Dict[str, Any]:
+        if self.name == "gemini":
+            # echo/inject thought signatures on replayed tool calls -
+            # otherwise every multi-turn tool round after a failover
+            # dies with HTTP 400 (see _google_signed)
+            messages = [_google_signed(m)
+                        if isinstance(m, dict) else m
+                        for m in messages]
         payload: Dict[str, Any] = {
             "model": model or self.model,
             "messages": messages,

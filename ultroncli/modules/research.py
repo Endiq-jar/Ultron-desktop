@@ -2,14 +2,17 @@
 
 Chain (no API key required):
   1. DuckDuckGo HTML endpoint  (general web search)
-  2. Wikipedia REST summary    (knowledge fallback)
-  3. direct page reading       (web_read)
+  2. DuckDuckGo lite (GET)     (some proxies reject the POST form)
+  3. Bing HTML                 (works where DuckDuckGo is blocked)
+  4. Wikipedia REST summary    (knowledge fallback)
+  5. direct page reading       (web_read)
 
 Reports are written to UData/research/.
 """
 
 from __future__ import annotations
 
+import base64
 import html as html_mod
 import json
 import re
@@ -89,6 +92,73 @@ def _clean_ddg_url(url: str) -> str:
     return url
 
 
+class _BingParser(HTMLParser):
+    """Parses <li class="b_algo"> result blocks from Bing HTML."""
+
+    def __init__(self):
+        super().__init__()
+        self.results: List[Dict[str, str]] = []
+        self._in_algo = False
+        self._in_title = False
+        self._in_snippet = False
+        self._buf: List[str] = []
+        self._cur: Optional[Dict[str, str]] = None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        cls = a.get("class", "")
+        if tag == "li" and "b_algo" in cls:
+            self._in_algo = True
+            self._cur = {"url": "", "title": "", "snippet": ""}
+        elif not self._in_algo or self._cur is None:
+            return
+        elif tag == "a" and not self._cur["url"]:
+            href = a.get("href", "")
+            if href.startswith("http"):
+                self._cur["url"] = href
+            self._in_title = True
+            self._buf = []
+        elif tag == "p" and not self._cur["snippet"]:
+            self._in_snippet = True
+            self._buf = []
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self._in_title and self._cur is not None:
+            self._cur["title"] = html_mod.unescape(
+                "".join(self._buf)).strip()
+            self._in_title = False
+        elif tag == "p" and self._in_snippet and self._cur is not None:
+            self._cur["snippet"] = html_mod.unescape(
+                "".join(self._buf)).strip()
+            self._in_snippet = False
+        elif tag == "li" and self._in_algo:
+            if self._cur and self._cur.get("url") and self._cur.get("title"):
+                self.results.append(self._cur)
+            self._in_algo = False
+            self._cur = None
+
+    def handle_data(self, data):
+        if self._in_title or self._in_snippet:
+            self._buf.append(data)
+
+
+def _clean_bing_url(url: str) -> str:
+    """Unwrap Bing's /ck/a redirect (u=a1<base64url> real target)."""
+    if "bing.com/ck/a" not in url:
+        return url
+    try:
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        u = (qs.get("u") or [""])[0]
+        if u.startswith("a1"):
+            b64 = u[2:]
+            b64 += "=" * (-len(b64) % 4)
+            return base64.urlsafe_b64decode(
+                b64.encode()).decode("utf-8", "replace")
+    except Exception:
+        pass
+    return url
+
+
 def search(query: str, limit: int = 8) -> List[Dict[str, str]]:
     """Web search via DuckDuckGo HTML with Wikipedia fallback."""
     q = urllib.parse.quote_plus(query)
@@ -106,10 +176,9 @@ def search(query: str, limit: int = 8) -> List[Dict[str, str]]:
     except Exception:
         out = []
 
-    if not out:  # fallback: try the lite endpoint
+    if not out:  # fallback: lite endpoint (GET - proxies drop POSTs)
         try:
-            data = urllib.parse.urlencode({"q": query}).encode()
-            page = _fetch("https://lite.duckduckgo.com/lite/", data=data)
+            page = _fetch(f"https://lite.duckduckgo.com/lite/?q={q}")
             parser = _DDGParser()
             parser.feed(page)
             for r in parser.results[:limit]:
@@ -117,6 +186,20 @@ def search(query: str, limit: int = 8) -> List[Dict[str, str]]:
                 if url:
                     out.append({"title": r.get("title", ""), "url": url,
                                 "snippet": r.get("snippet", "")})
+        except Exception:
+            out = []
+
+    if not out:  # fallback: Bing HTML (works where DDG is blocked)
+        try:
+            page = _fetch(f"https://www.bing.com/search?q={q}")
+            parser = _BingParser()
+            parser.feed(page)
+            for r in parser.results[:limit]:
+                url = _clean_bing_url(r.get("url", ""))
+                if not url.startswith("http"):
+                    continue
+                out.append({"title": r.get("title", ""), "url": url,
+                            "snippet": r.get("snippet", "")})
         except Exception:
             out = []
 

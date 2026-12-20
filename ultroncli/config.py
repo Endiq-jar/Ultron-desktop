@@ -101,12 +101,11 @@ ENV_KEY_MAP = {
     "OPENROUTER_API_KEY": ("openrouter", "api_key"),
     "NVIDIA_NIM_API_KEY": ("nvidia", "api_key"),
     "NVIDIA_API_KEY": ("nvidia", "api_key"),
-    "ARENA_API_KEY": ("arena", "api_key"),
     "ULTRON_PROVIDER": (None, "provider"),
 }
 
 DEFAULTS: Dict[str, Any] = {
-    "provider": "gemini",          # gemini | groq | openrouter | nvidia | arena | mock
+    "provider": "gemini",          # gemini | groq | openrouter | nvidia | mock
     "providers": {
         "gemini": {
             "label": "Google Gemini",
@@ -132,12 +131,6 @@ DEFAULTS: Dict[str, Any] = {
             "api_key": "",
             "model": "nvidia/nemotron-3-ultra-550b-a55b",
         },
-        "arena": {
-            "label": "Arena AI",
-            "base_url": "https://api.arena.ai/v1",
-            "api_key": "",
-            "model": "arena-auto",
-        },
         "mock": {
             "label": "Mock (offline testing)",
             "base_url": "",
@@ -151,7 +144,7 @@ DEFAULTS: Dict[str, Any] = {
         "strategy": "cascade",        # cascade = user's provider chain;
                                       # task = per-task-type preferences
         "auto_failover": True,        # switch provider on error/timeout
-        "max_failover_attempts": 5,   # distinct providers per request
+        "max_failover_attempts": 4,   # distinct providers per request
         "max_models_per_provider": 0, # 0 = every model before switching
         "timeout_seconds": 90,
         "prefer_free_models": True,   # OpenRouter free models only when auto
@@ -159,9 +152,8 @@ DEFAULTS: Dict[str, Any] = {
         "parallel_enabled": False,    # optional multi-provider comparison
         "parallel_providers": ["gemini", "groq", "openrouter"],
         # the cascade: ALL Gemini models, then ALL Groq models, then
-        # OpenRouter, then NVIDIA NIM, then Arena - skip unconfigured
-        "fallback_order": ["gemini", "groq", "openrouter", "nvidia",
-                           "arena"],
+        # OpenRouter, then NVIDIA NIM - skip unconfigured providers
+        "fallback_order": ["gemini", "groq", "openrouter", "nvidia"],
         "preferences": {},            # override DEFAULT_PREFERENCES per type
                                       # (used when strategy = "task")
     },
@@ -258,23 +250,47 @@ def load_config() -> Dict[str, Any]:
                 cfg = _deep_merge(cfg, json.load(fh))
         except Exception:
             pass
+    # the Arena provider was removed from the product: drop its saved
+    # provider block (deep-merge would re-add it over the defaults)
+    provs = cfg.get("providers")
+    if isinstance(provs, dict) and "arena" in provs:
+        provs.pop("arena", None)
     # migrate stale SAVED cascade orders: any config written by an
     # older build keeps its old fallback_order forever (saved values
     # override these defaults) - upgrade the known old chains to the
-    # current one: gemini -> groq -> openrouter -> nvidia -> arena
+    # current one: gemini -> groq -> openrouter -> nvidia
     routing = cfg.get("routing")
     if isinstance(routing, dict):
-        saved_order = tuple(routing.get("fallback_order") or ())
+        saved = list(routing.get("fallback_order") or ())
+        # the Arena provider was removed from the product: strip it
+        # from any saved chain (including custom user chains)
+        cleaned = [p for p in saved if p != "arena"]
+        if cleaned != saved:
+            routing["fallback_order"] = cleaned
+            saved = cleaned
+        # ...and from saved per-task preferences (falls back to the
+        # built-in table for that task type)
+        prefs = routing.get("preferences")
+        if isinstance(prefs, dict) and any(v == "arena"
+                                          for v in prefs.values()):
+            try:
+                from ultroncli.ai.router import DEFAULT_PREFERENCES as _dp
+            except Exception:
+                _dp = {}
+            for k in list(prefs):
+                if prefs[k] == "arena":
+                    prefs[k] = _dp.get(k, "gemini")
+        saved_order = tuple(saved)
         if saved_order in (
             ("openrouter", "gemini"),
-            ("gemini", "nvidia", "groq", "openrouter", "arena"),
+            ("gemini", "nvidia", "groq", "openrouter"),
         ):
             routing["fallback_order"] = list(
                 DEFAULTS["routing"]["fallback_order"])
             # those builds also saved the old 3-provider cap, which
-            # would never reach nvidia/arena in the new chain
-            if int(routing.get("max_failover_attempts") or 0) < 5:
-                routing["max_failover_attempts"] = 5
+            # would never reach nvidia in the new chain
+            if int(routing.get("max_failover_attempts") or 0) < 4:
+                routing["max_failover_attempts"] = 4
     # environment key fallbacks
     for env, (prov, field) in ENV_KEY_MAP.items():
         val = os.environ.get(env, "")

@@ -1,6 +1,6 @@
 # Providers & intelligent routing
 
-UltronCLI runs five providers behind one facade — `ultroncli.ai.manager.AIProviderManager`
+UltronCLI runs four providers behind one facade — `ultroncli.ai.manager.AIProviderManager`
 (`get_manager()`). Providers are independent OpenAI-compatible clients; the
 router decides which one answers each request.
 
@@ -10,7 +10,6 @@ router decides which one answers each request.
 | **Groq** | everyday low-latency chat, transcription | `api.groq.com/openai/v1` | `openai/gpt-oss-120b` |
 | **OpenRouter** | alternative models + failover, free models preferred | `openrouter.ai/api/v1` | `z-ai/glm-5.3:free` |
 | **NVIDIA NIM** | Nemotron / specialized / vision experiments, hosted or self-hosted (no local GPU needed) | `integrate.api.nvidia.com/v1` | `nvidia/nemotron-3-ultra-550b-a55b` |
-| **Arena AI** | advanced coding, repo analysis, refactoring | `api.arena.ai/v1` | `arena-auto` |
 | *mock* | offline tests / `ULTRON_MOCK=1` | — | `mock-1` |
 
 ## Routing
@@ -18,7 +17,7 @@ router decides which one answers each request.
 Automatic requests walk the provider **cascade** in this order:
 
 ```
-gemini → groq → openrouter → nvidia → arena
+gemini → groq → openrouter → nvidia
 ```
 
 Within a provider **all of its models** are tried (the configured model
@@ -35,7 +34,7 @@ opt-in (`routing.strategy = "task"`, preference table in
 ```
 conversation, code_explanation, transcription → groq
 reasoning, planning, debugging, vision, tool_selection, agent → gemini
-coding, repo_analysis → arena
+coding, repo_analysis → nvidia
 experiment → nvidia
 alternative, fallback → openrouter
 ```
@@ -48,7 +47,7 @@ alternative, fallback → openrouter
   invalid/empty output or quota exhaustion the router tries the next
   model of the same provider; auth (401/403), no-credits (402) and
   connection/DNS failures skip straight to the next provider. The walk
-  is bounded by `routing.max_failover_attempts` (default 5 providers) ×
+  is bounded by `routing.max_failover_attempts` (default 4 providers) ×
   `max_models_per_provider` (0 = every model of the provider), never
   infinite retries, never drops the conversation context, and never
   switches to a paid model when `prefer_free_models` is on. Every
@@ -106,12 +105,12 @@ failover / free-model toggles, budget, parallel options, health table
 "providers": { "gemini": {"api_key","base_url","model"}, ... },
 "routing": {
   "enabled": true, "strategy": "cascade",  // or "task" for the table below
-  "auto_failover": true, "max_failover_attempts": 5,
+  "auto_failover": true, "max_failover_attempts": 4,
   "max_models_per_provider": 0,        // 0 = every model of the provider
   "timeout_seconds": 90, "prefer_free_models": true,
   "daily_token_budget": 500000,    // 0 = unlimited
   "parallel_enabled": false, "parallel_providers": ["gemini","groq","openrouter"],
-  "fallback_order": ["gemini","groq","openrouter","nvidia","arena"],
+  "fallback_order": ["gemini","groq","openrouter","nvidia"],
   "preferences": {}                // task table, strategy = "task"
 }
 ```

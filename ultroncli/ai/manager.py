@@ -45,7 +45,7 @@ class AIProviderManager:
         self.failover = FailoverManager(
             self, self.health, self.validator,
             max_providers=int(self.cfg.get("routing", {})
-                              .get("max_failover_attempts", 5)),
+                              .get("max_failover_attempts", 4)),
             max_models_per_provider=int(
                 self.cfg.get("routing", {})
                 .get("max_models_per_provider", 0)))
@@ -94,7 +94,7 @@ class AIProviderManager:
                                         quota=self.quota,
                                         registry=self.registry)
         self.failover.max_providers = int(
-            self.cfg.get("routing", {}).get("max_failover_attempts", 5))
+            self.cfg.get("routing", {}).get("max_failover_attempts", 4))
         self.failover.max_models_per_provider = int(
             self.cfg.get("routing", {}).get("max_models_per_provider", 0))
 
@@ -285,7 +285,7 @@ class AIProviderManager:
                 "prefer_free_models": self.cfg.get("routing", {})
                     .get("prefer_free_models", True),
                 "max_failover_attempts": self.cfg.get("routing", {})
-                    .get("max_failover_attempts", 5),
+                    .get("max_failover_attempts", 4),
                 "max_models_per_provider": self.cfg.get("routing", {})
                     .get("max_models_per_provider", 0),
                 "strategy": self.cfg.get("routing", {})

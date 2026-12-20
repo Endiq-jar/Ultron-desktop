@@ -8,7 +8,6 @@ configured - the ModelCapabilityRegistry refreshes from live data):
   Groq        https://api.groq.com/openai/v1
   OpenRouter  https://openrouter.ai/api/v1
   NVIDIA NIM  https://integrate.api.nvidia.com/v1   (or self-hosted /v1)
-  Arena AI    https://api.arena.ai/v1
 """
 
 from __future__ import annotations
@@ -101,21 +100,6 @@ class NvidiaNimProvider(OpenAICompatProvider):
         return "integrate.api.nvidia.com" not in self.base_url
 
 
-class ArenaProvider(OpenAICompatProvider):
-    """Arena AI - advanced coding specialist: repository analysis, complex
-    refactoring, architecture review, coding-agent workflows."""
-
-    name = "arena"
-    label = "Arena AI"
-    default_base_url = "https://api.arena.ai/v1"
-    default_model = "arena-auto"
-    capabilities = {CAP_TOOLS, CAP_STREAM}
-
-    @property
-    def uses_router_model(self) -> bool:
-        return self.model in ("arena-auto", "arena-router")
-
-
 def _provider_classes():
     from ultroncli.ai.mock import MockProvider
     return {
@@ -123,7 +107,6 @@ def _provider_classes():
         "groq": GroqProvider,
         "openrouter": OpenRouterProvider,
         "nvidia": NvidiaNimProvider,
-        "arena": ArenaProvider,
         "mock": MockProvider,
     }
 

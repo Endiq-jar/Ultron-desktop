@@ -8,7 +8,7 @@ Rules (per ULTRON spec + user cascade request):
   * model-specific failures (404 unknown model, 400, 429, 5xx, invalid
     output) move to the next model of the same provider;
   * when a provider's models are exhausted, move to the next provider
-    (gemini -> nvidia -> groq -> openrouter -> arena by default);
+    (gemini -> groq -> openrouter -> nvidia by default);
   * never infinite-retry: bounded by max_providers x max_models;
   * the original messages list is never mutated or truncated during
     failover - the user instruction always reaches the winning provider;
@@ -49,6 +49,32 @@ def provider_wide_failure(status: int, message: str) -> bool:
     return any(pat in m for pat in _PROVIDER_WIDE_PATTERNS)
 
 
+# errors that mean THIS MODEL can never work (as opposed to the whole
+# provider being down): without these the walk re-tries the same dead
+# model on every attempt - the failure storm where one user message
+# produced dozens of identical permanent errors.
+_PERMANENT_MODEL_PATTERNS = (
+    "requires terms acceptance",            # gated models (Orpheus TTS)
+    "tool calling` is not supported",       # Groq: no tools on the model
+    "tool calling is not supported",
+    "does not exist or you do not have access",   # retired model id
+    "only available through the interactions api",
+    "degraded function",                    # NVIDIA: function disabled
+    "not found for account",                # NVIDIA: model not enabled
+    "is no longer available to new users",
+    "no longer available",
+    "end of life",
+)
+
+
+def model_permanent_failure(status: int, message: str) -> bool:
+    """True when this specific model should be retired from the walk."""
+    if status == 410:
+        return True
+    m = (message or "").lower()
+    return any(pat in m for pat in _PERMANENT_MODEL_PATTERNS)
+
+
 class FailoverManager:
     def __init__(self, manager: Any,                  # AIProviderManager
                  health: ProviderHealthMonitor,
@@ -83,15 +109,31 @@ class FailoverManager:
         provider in best-first order (tested winners, free-first when
         preferred); bounded only when max_models_per_provider > 0."""
         seq: List[Optional[str]] = []
-        if primary:
-            seq.append(primary)
         reg = getattr(self.manager, "registry", None)
+        ranked: List[str] = []
+        dead: set = set()
         if reg is not None:
             try:
                 ranked = list(reg.rank_models(provider, capability,
                                               prefer_free))
             except Exception:
                 ranked = []
+            try:
+                dead = set(reg.dead_models(provider))
+            except Exception:
+                dead = set()
+        # permanently-failed models are skipped entirely (they would
+        # only repeat the same error)
+        if primary and primary not in dead:
+            seq.append(primary)
+        for m in ranked:
+            if m not in seq and m not in dead:
+                seq.append(m)
+        if not seq:
+            # everything is retired-marked (or nothing ranked): fall
+            # back to the full list - a stale mark beats no attempt
+            if primary:
+                seq.append(primary)
             for m in ranked:
                 if m not in seq:
                     seq.append(m)
@@ -221,9 +263,7 @@ class FailoverManager:
                         retry_after = ev.get("retry_after")
                         self.health.record_error(provider, last_error, status,
                                                  retry_after)
-                        low = last_error.lower()
-                        if status == 410 or "no longer available" in low \
-                                or "end of life" in low:
+                        if model_permanent_failure(status, last_error):
                             self._mark_model_retired(provider, model)
                         provider_wide = provider_wide_failure(status,
                                                               last_error)
@@ -234,9 +274,7 @@ class FailoverManager:
             except ProviderError as e:
                 last_error = str(e)
                 self.health.record_error(provider, last_error, e.status)
-                low = last_error.lower()
-                if e.status == 410 or "no longer available" in low \
-                        or "end of life" in low:
+                if model_permanent_failure(e.status, last_error):
                     self._mark_model_retired(provider, model)
                 provider_wide = provider_wide_failure(e.status, last_error)
                 buffer_ok = False
@@ -329,6 +367,8 @@ class FailoverManager:
             except ProviderError as e:
                 last_error = str(e)
                 self.health.record_error(provider, last_error, e.status)
+                if model_permanent_failure(e.status, last_error):
+                    self._mark_model_retired(provider, model)
                 if provider_wide_failure(e.status, last_error):
                     i = self._next_provider(attempts, i)
                 else:
