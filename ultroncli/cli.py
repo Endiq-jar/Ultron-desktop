@@ -48,7 +48,8 @@ def cmd_chat(args: argparse.Namespace) -> int:
     auto_open = bool(getattr(sys, "frozen", False))
     open_browser = not args.no_browser and (args.open or cfg_open or auto_open)
     serve_forever(host=args.host, port=args.port,
-                  open_browser=open_browser)
+                  open_browser=open_browser,
+                  force_browser=bool(getattr(args, "browser", False)))
     return 0
 
 
@@ -211,8 +212,12 @@ def build_parser() -> argparse.ArgumentParser:
     c = sub.add_parser("chat", help="start the chat UI (default)")
     c.add_argument("--host", default=None, help="bind host (default 0.0.0.0)")
     c.add_argument("--port", type=int, default=None, help="port (default 8787)")
-    c.add_argument("--open", action="store_true", help="open browser")
-    c.add_argument("--no-browser", action="store_true")
+    c.add_argument("--open", action="store_true", help="open the UI window")
+    c.add_argument("--no-browser", action="store_true",
+                   help="don't open any window or tab")
+    c.add_argument("--browser", action="store_true",
+                   help="open the default web browser instead of an "
+                        "app window")
     c.set_defaults(func=cmd_chat)
 
     r = sub.add_parser("run", help="headless: perform a task end-to-end")

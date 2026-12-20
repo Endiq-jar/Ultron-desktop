@@ -20,7 +20,10 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import re
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -403,6 +406,74 @@ def make_server(host: str = "0.0.0.0", port: int = 8787) -> ThreadingHTTPServer:
     return httpd
 
 
+def find_app_browser() -> Optional[str]:
+    """Find Edge/Chrome - both open a chrome-less standalone window via
+    ``--app`` mode (no tabs, no address bar: behaves like a native app).
+    Returns the executable path, or None when neither exists."""
+    import shutil
+    candidates = []
+    if os.name == "nt":
+        bases = [os.environ.get("ProgramFiles", ""),
+                 os.environ.get("ProgramFiles(x86)", ""),
+                 os.environ.get("LOCALAPPDATA", "")]
+        rels = ["Microsoft/Edge/Application/msedge.exe",
+                "Google/Chrome/Application/chrome.exe",
+                "Chromium/Application/chrome.exe"]
+        for base in bases:
+            if base:
+                for rel in rels:
+                    candidates.append(Path(base) / rel)
+        names = ["msedge", "chrome", "chromium"]
+    elif sys.platform == "darwin":
+        candidates = [
+            Path("/Applications/Microsoft Edge.app/Contents/MacOS/"
+                 "Microsoft Edge"),
+            Path("/Applications/Google Chrome.app/Contents/MacOS/"
+                 "Google Chrome"),
+        ]
+        names = []
+    else:
+        names = ["google-chrome", "chromium", "chromium-browser",
+                 "microsoft-edge", "chrome"]
+    for c in candidates:
+        if c.is_file():
+            return str(c)
+    for n in names:
+        found = shutil.which(n)
+        if found:
+            return found
+    return None
+
+
+def open_app_window(url: str, exe: Optional[str] = None) -> bool:
+    """Open the UI in a standalone app window (Chromium ``--app`` mode).
+    Returns False when no capable browser is available."""
+    exe = exe or find_app_browser()
+    if not exe:
+        return False
+    try:
+        subprocess.Popen([exe, f"--app={url}"])
+        return True
+    except OSError:
+        return False
+
+
+def _launch_ui(url: str, force_browser: bool = False) -> None:
+    """App window first; classic browser only as fallback or when asked."""
+    if not force_browser:
+        exe = find_app_browser()
+        if exe:
+            print(f"  Opening app window ({Path(exe).name})...")
+            if open_app_window(url, exe):
+                return
+    import webbrowser
+    print("  Opening in your default browser...")
+    try:
+        webbrowser.open(url)
+    except Exception:
+        pass
+
+
 def _is_ultron_running(port: int) -> bool:
     """True when an UltronCLI UI is already served on this port."""
     try:
@@ -415,7 +486,14 @@ def _is_ultron_running(port: int) -> bool:
 
 
 def serve_forever(host: Optional[str] = None, port: Optional[int] = None,
-                  open_browser: bool = False) -> None:
+                  open_browser: bool = False,
+                  force_browser: bool = False) -> None:
+    if os.name == "nt":   # tidy console title for the app experience
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetConsoleTitleW("UltronCLI")
+        except Exception:
+            pass
     cfg = get_config().get("server", {})
     host = host or cfg.get("host", "0.0.0.0")
     port = int(port or cfg.get("port", 8787))
@@ -438,9 +516,10 @@ def serve_forever(host: Optional[str] = None, port: Optional[int] = None,
               f"http://localhost:{already}/")
         print(f"  UData storage: {udata_path('_').parent}")
         if open_browser:
-            import webbrowser
-            threading.Timer(0.6, lambda: webbrowser.open(
-                f"http://127.0.0.1:{already}/")).start()
+            threading.Timer(
+                0.6, _launch_ui,
+                kwargs={"url": f"http://127.0.0.1:{already}/",
+                        "force_browser": force_browser}).start()
         return
     if chosen is None:
         raise RuntimeError(f"No free port in {port}..{port + 19}")
@@ -449,9 +528,10 @@ def serve_forever(host: Optional[str] = None, port: Optional[int] = None,
     print(f"  UData storage: {udata_path('_').parent}")
     print("  Press Ctrl+C to stop.")
     if open_browser:
-        import webbrowser
-        threading.Timer(0.6, lambda: webbrowser.open(
-            f"http://127.0.0.1:{chosen}/")).start()
+        threading.Timer(
+            0.6, _launch_ui,
+            kwargs={"url": f"http://127.0.0.1:{chosen}/",
+                    "force_browser": force_browser}).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

@@ -349,5 +349,31 @@ class TestInstaller(unittest.TestCase):
         self.assertIn("results", r)
 
 
+class TestAppWindow(unittest.TestCase):
+    """The chat opens as a standalone app window (Chromium --app)."""
+
+    def test_find_app_browser_returns_str_or_none(self):
+        from ultroncli.server.httpd import find_app_browser
+        exe = find_app_browser()
+        self.assertTrue(exe is None or (isinstance(exe, str) and exe))
+
+    def test_open_app_window_launches_app_mode(self):
+        from unittest import mock
+        from ultroncli.server import httpd
+        with mock.patch.object(httpd.subprocess, "Popen") as popen:
+            ok = httpd.open_app_window("http://127.0.0.1:8787/",
+                                       exe="C:/fake/msedge.exe")
+        self.assertTrue(ok)
+        launched = popen.call_args[0][0]
+        self.assertEqual(launched[0], "C:/fake/msedge.exe")
+        self.assertTrue(launched[1].startswith("--app=http://"))
+
+    def test_open_app_window_fails_honestly(self):
+        from ultroncli.server.httpd import open_app_window
+        # no such executable -> real failure, False, no exception
+        self.assertFalse(open_app_window("http://127.0.0.1:1/",
+                                         exe="/no/such/browser-xyz"))
+
+
 if __name__ == "__main__":
     unittest.main()

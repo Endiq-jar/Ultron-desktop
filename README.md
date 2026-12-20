@@ -131,7 +131,11 @@ UData/
 
 Runtime content is git-ignored; only the structure README is committed.
 
-> **Packaged Windows exe:** `UData` is created in the **same folder as
+> **Packaged Windows exe:** double-clicking it opens the chat in a
+> **standalone app window** — no tabs, no address bar (Edge/Chrome app
+> mode; falls back to the default browser if neither exists; use
+> `--browser` to force the browser, `--no-browser` to open nothing).
+> `UData` is created in the **same folder as
 > the `.exe`** (never in the Windows temp directory), so your chats,
 > skills and settings sit next to the app and survive restarts. If that
 > folder is not writable (e.g. Program Files), it falls back to
