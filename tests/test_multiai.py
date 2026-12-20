@@ -469,6 +469,36 @@ class TestFailover(FakeAPIServer):
         self.assertEqual(
             mgr.registry.rank_models("alpha", "tools")[0], "fake-model-1")
 
+    def test_refresh_all_models_pulls_full_catalogs(self):
+        mgr = self._manager(("alpha", "beta"))
+        # the fake /models list includes a non-chat model: it must be
+        # filtered out of the conversation pool
+        STATE.models = [{"id": "fake-model-1"}, {"id": "fake-model-2"},
+                        {"id": "text-embedding-3-small"}]
+        out = mgr.refresh_all_models()
+        self.assertEqual(out.get("alpha"), 2)
+        self.assertEqual(out.get("beta"), 2)
+        known = mgr.registry.known_models("alpha")
+        self.assertIn("fake-model-1", known)
+        self.assertIn("fake-model-2", known)
+        self.assertNotIn("text-embedding-3-small", known)
+        STATE.models = [{"id": "fake-model-1", "owned_by": "test"},
+                        {"id": "fake-model-2", "owned_by": "test"}]
+
+    def test_model_sweep_progresses_through_pool(self):
+        mgr = self._manager(("alpha",))
+        mgr.registry.refresh("alpha", [{"id": "fake-model-1"},
+                                       {"id": "fake-model-2"}])
+        STATE.mode = "ok"
+        d1 = mgr.test_models("alpha", limit=1)
+        self.assertEqual(d1["tested"], 1)
+        self.assertEqual(d1["results"][0]["model"], "fake-model-1")
+        # second click must move to an UNTESTED model, not retest the
+        # first one
+        d2 = mgr.test_models("alpha", limit=1)
+        self.assertEqual(d2["tested"], 1)
+        self.assertEqual(d2["results"][0]["model"], "fake-model-2")
+
     def test_complete_failover_json_validation(self):
         STATE.mode = "invalid"   # alpha returns HTML -> invalid output
         mgr = self._manager(("alpha", "beta"), dead=("beta",))
@@ -523,11 +553,11 @@ class TestRouter(FakeAPIServer):
         d = mgr.route("hello there", purpose="conversation")
         self.assertEqual(d.provider, "gemini")
         self.assertEqual(d.candidates,
-                         ["gemini", "nvidia", "groq", "openrouter", "arena"])
+                         ["gemini", "groq", "openrouter", "nvidia", "arena"])
         # task type no longer changes the provider order in cascade mode
         d = mgr.route("refactor this repository", purpose="repo_analysis")
         self.assertEqual(d.candidates,
-                         ["gemini", "nvidia", "groq", "openrouter", "arena"])
+                         ["gemini", "groq", "openrouter", "nvidia", "arena"])
 
     def test_cascade_skips_unconfigured(self):
         cfg = self._cfg(("groq", "openrouter"))   # provider = groq (lead)

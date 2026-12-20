@@ -9,6 +9,7 @@ models that can actually handle it (tools, vision, free tier, ...).
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -133,8 +134,14 @@ class ProviderBase:
             return []
         out = []
         for m in data.get("data", []) if isinstance(data, dict) else []:
-            if isinstance(m, dict) and m.get("id"):
-                out.append({"id": m["id"], "owned_by": m.get("owned_by", "")})
+            mid = m.get("id") if isinstance(m, dict) else None
+            if not mid:
+                continue
+            # keep chat models only - embeddings/rerankers/TTS/etc.
+            # would waste failover attempts in a conversation
+            if _NON_CHAT_RE.search(mid):
+                continue
+            out.append({"id": mid, "owned_by": m.get("owned_by", "")})
         return out
 
     def health_check(self, timeout: float = 15.0) -> Dict[str, Any]:
@@ -198,6 +205,11 @@ class ProviderBase:
             raise ProviderError(
                 f"Malformed JSON response ({e}): {head}",
                 provider=self.name, retryable=True) from e
+
+
+_NON_CHAT_RE = re.compile(
+    r"embed|rerank|whisper|transcribe|tts|lyria|music|moderation|"
+    r"reward|parse|prompt-guard|guard-|score", re.I)
 
 
 def _http_detail(err: urllib.error.HTTPError) -> str:

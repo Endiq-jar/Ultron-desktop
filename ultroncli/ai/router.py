@@ -23,7 +23,7 @@ from ultroncli.ai.registry import ModelCapabilityRegistry
 # provider cascade (spec order): try every model of one provider before
 # moving to the next - unconfigured providers are skipped automatically
 DEFAULT_FALLBACK_ORDER: List[str] = [
-    "gemini", "nvidia", "groq", "openrouter", "arena"]
+    "gemini", "groq", "openrouter", "nvidia", "arena"]
 
 # task type -> preferred provider (used when routing.strategy = "task")
 DEFAULT_PREFERENCES: Dict[str, str] = {

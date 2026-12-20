@@ -512,10 +512,12 @@ function renderProviderCards(cfg) {
   box.innerHTML = "";
   for (const [name, p] of Object.entries(cfg.providers || {})) {
     const card = el("div", "pcard" + (name === state.provider ? " active" : ""));
+    const nModels = (p.models || []).length;
     card.innerHTML = `
       <div class="pname">${p.label || name}</div>
       <div class="pmodel">${p.model || ""}</div>
-      <span class="badge ${p.api_key_set ? "" : "off"}">${p.api_key_set ? "key set" : "no key"}</span>`;
+      <span class="badge ${p.api_key_set ? "" : "off"}">${p.api_key_set ? "key set" : "no key"}</span>
+      ${nModels ? `<span class="badge-pill">${nModels} models</span>` : ""}`;
     card.onclick = () => {
       state.provider = name;
       box.querySelectorAll(".pcard").forEach((c) => c.classList.remove("active"));
@@ -627,6 +629,7 @@ function renderProviders() {
       <div class="pname">${escapeHtml(p.label)}</div>
       <div class="pmodel">${escapeHtml(p.model || "")}</div>
       <span class="plabel ${p.configured ? "" : "off"}">${p.configured ? "● key set" : "○ no key"}</span>
+      ${(p.models || []).length ? `<span class="badge-pill">${p.models.length} models</span>` : ""}
       ${p.default ? '<span class="badge-pill">default</span>' : ""}
       <div class="pdetail">${p.configured
         ? `avg ${h.avg_latency_ms ?? "–"} ms · ${h.total_ok || 0} ok / ${h.total_errors || 0} err

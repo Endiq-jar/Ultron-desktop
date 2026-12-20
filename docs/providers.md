@@ -18,7 +18,7 @@ router decides which one answers each request.
 Automatic requests walk the provider **cascade** in this order:
 
 ```
-gemini → nvidia → groq → openrouter → arena
+gemini → groq → openrouter → nvidia → arena
 ```
 
 Within a provider **all of its models** are tried (the configured model
@@ -103,7 +103,7 @@ failover / free-model toggles, budget, parallel options, health table
   "timeout_seconds": 90, "prefer_free_models": true,
   "daily_token_budget": 500000,    // 0 = unlimited
   "parallel_enabled": false, "parallel_providers": ["gemini","groq","openrouter"],
-  "fallback_order": ["gemini","nvidia","groq","openrouter","arena"],
+  "fallback_order": ["gemini","groq","openrouter","nvidia","arena"],
   "preferences": {}                // task table, strategy = "task"
 }
 ```

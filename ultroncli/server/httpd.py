@@ -539,6 +539,16 @@ def serve_forever(host: Optional[str] = None, port: Optional[int] = None,
             0.6, _launch_ui,
             kwargs={"url": f"http://127.0.0.1:{chosen}/",
                     "force_browser": force_browser}).start()
+    # pull every configured provider's FULL model list in the
+    # background so conversations can use all models immediately
+    if not os.environ.get("ULTRON_MOCK"):
+        def _refresh_models_bg() -> None:
+            try:
+                from ultroncli.ai.manager import get_manager
+                get_manager().refresh_all_models()
+            except Exception:
+                pass
+        threading.Thread(target=_refresh_models_bg, daemon=True).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

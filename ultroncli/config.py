@@ -158,9 +158,9 @@ DEFAULTS: Dict[str, Any] = {
         "daily_token_budget": 500000, # cost protection (0 = unlimited)
         "parallel_enabled": False,    # optional multi-provider comparison
         "parallel_providers": ["gemini", "groq", "openrouter"],
-        # the cascade: try every Gemini model, then NVIDIA NIM, then
-        # Groq, then OpenRouter, then Arena - skip unconfigured ones
-        "fallback_order": ["gemini", "nvidia", "groq", "openrouter",
+        # the cascade: ALL Gemini models, then ALL Groq models, then
+        # OpenRouter, then NVIDIA NIM, then Arena - skip unconfigured
+        "fallback_order": ["gemini", "groq", "openrouter", "nvidia",
                            "arena"],
         "preferences": {},            # override DEFAULT_PREFERENCES per type
                                       # (used when strategy = "task")

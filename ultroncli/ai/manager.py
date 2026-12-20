@@ -271,7 +271,8 @@ class AIProviderManager:
                 "capabilities": sorted(p.capabilities),
                 "key_hint": _key_hint(p.api_key),
                 "health": h,
-                "models": list(self.registry.known_models(name))[:30],
+                "models": list(self.registry.known_models(name)),
+                "model_count": len(self.registry.known_models(name)),
                 "default": self.cfg.get("provider") == name,
             })
         return {
@@ -333,6 +334,24 @@ class AIProviderManager:
             return {"ok": False, "message": str(e), "status": e.status}
 
 
+    def refresh_all_models(self) -> Dict[str, int]:
+        """Fetch every configured provider's live /models list (best
+        effort) so conversations can use the provider's FULL model
+        pool from the first message - not just the static catalog."""
+        out: Dict[str, int] = {}
+        for name, pcfg in (self.cfg.get("providers") or {}).items():
+            if name == "mock" or not (pcfg or {}).get("api_key"):
+                continue
+            try:
+                p = self.get(name)
+                models = p.list_models(timeout=12)
+                if models:
+                    self.registry.refresh(name, models)
+                    out[name] = len(models)
+            except Exception:
+                continue
+        return out
+
     def test_models(self, name: str, limit: int = 0) -> Dict[str, Any]:
         """Ping every known model of a provider with a tiny prompt and
         rank them by result - explicit user action, each ping is a real
@@ -370,7 +389,16 @@ class AIProviderManager:
             pool = [m for m in pool if m != configured]
             pool.insert(0, configured)
         total = len(pool)
-        bound = int(limit) if limit and int(limit) > 0 else 20
+        # sweep untested models first: each click progresses through
+        # the whole pool instead of retesting the same leaders
+        scored = self.registry.scores(name)
+        untested = [m for m in pool if m not in scored]
+        tested = [m for m in pool if m in scored]
+        if configured and configured in untested:
+            untested.remove(configured)
+            untested.insert(0, configured)
+        pool = untested + tested
+        bound = int(limit) if limit and int(limit) > 0 else 50
         pool = pool[:bound]
         results: List[Dict[str, Any]] = []
         for m in pool:
