@@ -640,6 +640,28 @@ class TestBrowserStillWorks(unittest.TestCase):
             self.assertIn("install", st["note"].lower())
         if st["engine"] != "none":
             self.assertIsInstance(st["playwright_installed"], bool)
+        # the UI capability row keys off `available`
+        self.assertEqual(st["available"], st["engine"] == "playwright")
+
+    def test_custom_chromium_env_marks_available(self):
+        """ULTRON_CHROMIUM pointing at a binary flips the engine to
+        playwright (provisioned browser path) without any download."""
+        import os
+        import tempfile
+        from ultroncli.modules import browser
+        st0 = browser.engine_status()
+        if not st0["playwright_installed"]:
+            self.skipTest("playwright package not installed")
+        with tempfile.NamedTemporaryFile(suffix="-chrome") as f:
+            os.environ["ULTRON_CHROMIUM"] = f.name
+            try:
+                st = browser.engine_status()
+                self.assertEqual(st["engine"], "playwright")
+                self.assertTrue(st["available"])
+            finally:
+                os.environ.pop("ULTRON_CHROMIUM", None)
+        self.assertEqual(browser.engine_status()["available"],
+                         st0["available"])
 
     def test_browser_open_returns_dict_even_when_broken(self):
         """A dead URL or missing browser yields a clean {ok: False}

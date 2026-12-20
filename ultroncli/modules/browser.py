@@ -71,10 +71,57 @@ class _FormParser(HTMLParser):
             self._a_buf.append(data)
 
 
+def _custom_chromium() -> Optional[str]:
+    """A manually provisioned Chromium: env ``ULTRON_CHROMIUM``, or a
+    binary dropped into ``UData/browser/chromium`` (used when
+    Playwright's own browser download is blocked, e.g. sandboxes)."""
+    env = os.environ.get("ULTRON_CHROMIUM", "")
+    if env and Path(env).is_file():
+        return env
+    try:
+        p = udata_path("browser", "chromium")
+        if p.is_file() and os.access(p, os.X_OK):
+            return str(p)
+    except Exception:
+        pass
+    return None
+
+
+# flags for the provisioned chromium: run headless anywhere (no user
+# namespace sandbox in containers, software GL, proxied networks with
+# custom CAs must not block automation)
+_CUSTOM_ARGS = [
+    "--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage",
+    "--no-zygote", "--in-process-gpu", "--use-gl=angle",
+    "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+    "--ignore-gpu-blocklist", "--disable-site-isolation-trials",
+    "--font-render-hinting=none", "--ignore-certificate-errors",
+]
+
+
+def _custom_launch_env() -> Dict[str, str]:
+    """Process env for the provisioned chromium (NSS libs + fonts that
+    ship next to it in UData/browser/)."""
+    env = dict(os.environ)
+    try:
+        lib = udata_path("browser", "lib")
+        if lib.is_dir():
+            prev = env.get("LD_LIBRARY_PATH", "")
+            env["LD_LIBRARY_PATH"] = str(lib) + (":" + prev if prev else "")
+        fonts = udata_path("browser", "fonts")
+        if fonts.is_dir():
+            env.setdefault("FONTCONFIG_PATH", str(fonts))
+    except Exception:
+        pass
+    return env
+
+
 def _browser_available() -> bool:
-    """A launchable browser exists: Playwright's bundled chromium, or a
-    system Edge/Chrome that Playwright drives via channel= (Windows
-    machines always have one of these - no download needed)."""
+    """A launchable browser exists: Playwright's bundled chromium, a
+    provisioned UData/browser/chromium, or a system Edge/Chrome that
+    Playwright drives via channel= (Windows always has one of these)."""
+    if _custom_chromium():
+        return True
     if os.name == "nt":
         base = Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright"
         local = [
@@ -105,6 +152,14 @@ def _browser_available() -> bool:
 
 
 def engine_status() -> Dict[str, Any]:
+    """Status for the UI capability row: `available` is True only when
+    full Playwright control (navigate/click/fill/screenshot) is ready."""
+    st = _engine_status()
+    st["available"] = st.get("engine") == "playwright"
+    return st
+
+
+def _engine_status() -> Dict[str, Any]:
     try:
         import playwright.sync_api  # noqa: F401
         have_pw = True
@@ -145,7 +200,14 @@ def _pw_page():
     pw = sync_playwright().start()
     last_err: Optional[Exception] = None
     browser = None
-    for kwargs in ({}, {"channel": "msedge"}, {"channel": "chrome"}):
+    attempts: List[Dict[str, Any]] = [{}]
+    custom = _custom_chromium()
+    if custom:
+        attempts.append({"executable_path": custom,
+                         "args": list(_CUSTOM_ARGS),
+                         "env": _custom_launch_env()})
+    attempts += [{"channel": "msedge"}, {"channel": "chrome"}]
+    for kwargs in attempts:
         try:
             browser = pw.chromium.launch(headless=True, **kwargs)
             break

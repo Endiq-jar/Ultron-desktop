@@ -71,6 +71,8 @@ Optional extras:
 ```bash
 pip install "ultroncli[browser]"   # real browser automation
 playwright install chromium
+# download blocked? put a chromium binary at UData/browser/chromium
+# (libs in UData/browser/lib) or set ULTRON_CHROMIUM=<path> - auto-used
 pip install "ultroncli[pdf]"       # PDF reading
 pip install "ultroncli[build]"     # local Windows builds
 ```
