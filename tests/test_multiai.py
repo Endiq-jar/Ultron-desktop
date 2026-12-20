@@ -193,6 +193,11 @@ class FakeAPIServer(unittest.TestCase):
         STATE.fail_auth = set()
         STATE.fail_credit = set()
         STATE.fail_eol = set()
+        # canonical fake catalog: registry.refresh() REPLACES the live
+        # list, so a narrowed STATE.models from an earlier class would
+        # shrink the sweep pool to one model
+        STATE.models = [{"id": "fake-model-1", "owned_by": "test"},
+                        {"id": "fake-model-2", "owned_by": "test"}]
 
     # ----------------------------------------------------------- helpers
     def _base(self, tag: str) -> str:

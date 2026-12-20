@@ -148,6 +148,159 @@ function makeCodeBlock(f) {
   return pre;
 }
 
+// =============== interactive questions (MCQ / fill / true-false / QA) ===============
+// A run of numbered items where EVERY item looks like a question becomes a
+// ChatGPT-style answer widget; anything else stays plain markdown.
+function isQuestionItem(item) {
+  const t = (item.text || "").trim();
+  if (!t || t.length > 300) return false;
+  const sub = (item.sub || []);
+  const full = t + " " + sub.join(" ");
+  if (/\?(\s|$)/.test(t)) return true;
+  if (/_{3,}|\b____|\[blank\]/i.test(full)) return true;
+  if (/true\s*or\s*false/i.test(full)) return true;
+  const optLines = sub.filter(l => /^\s*(?:[-*•]|\(?[a-dA-D][).])\s+/.test(l));
+  if (optLines.length >= 2 && optLines.length <= 8) return true;
+  const bold = t.match(/\*\*[^*]+\*\*/g);
+  if (bold) {
+    // form field: "Your **email address** (optional, ...)" - text after the
+    // final bold segment may only be punctuation
+    const tail = t.replace(/\([^)]*\)/g, "")
+                  .split(/\*\*[^*]+\*\*/).pop().trim()
+                  .replace(/^[:：,\-–—]+/, "").trim();
+    if (tail.length <= 3) return true;
+  }
+  return false;
+}
+
+function extractQuizSegments(text) {
+  const lines = String(text || "").split("\n").map(l => l.replace(/\r$/, ""));
+  const segs = [];
+  let buf = [];
+  const flushMd = () => {
+    const t = buf.join("\n");
+    if (t.trim()) segs.push({ type: "md", text: t });
+    buf = [];
+  };
+  let i = 0;
+  while (i < lines.length) {
+    if (/^\s*\d+[.)]\s+\S/.test(lines[i])) {
+      const run = [];
+      let j = i;
+      while (j < lines.length) {
+        const im = lines[j].match(/^\s*(\d+)[.)]\s+(.*)$/);
+        if (im) {
+          const item = { num: im[1], text: im[2], sub: [] };
+          j++;
+          while (j < lines.length && lines[j].trim() !== "" &&
+                 !/^\s*\d+[.)]\s+/.test(lines[j]) &&
+                 (/^\s{2,}\S/.test(lines[j]) ||
+                  /^\s*[-*•]\s+/.test(lines[j]) ||
+                  /^\s*\(?[a-dA-D][).]\s+/.test(lines[j]))) {
+            item.sub.push(lines[j]);
+            j++;
+          }
+          run.push(item);
+        } else if (lines[j].trim() === "") {
+          let k = j;
+          while (k < lines.length && lines[k].trim() === "") k++;
+          if (k < lines.length && /^\s*\d+[.)]\s+/.test(lines[k])) { j = k; continue; }
+          break;
+        } else break;
+      }
+      if (run.length && run.every(isQuestionItem)) {
+        flushMd();
+        segs.push({ type: "quiz", items: run });
+        i = j;
+        continue;
+      }
+      for (let k = i; k < j; k++) buf.push(lines[k]);
+      i = j;
+      continue;
+    }
+    buf.push(lines[i]);
+    i++;
+  }
+  flushMd();
+  return segs;
+}
+
+function parseOptions(item) {
+  const out = [];
+  for (const line of item.sub || []) {
+    const m = line.match(/^\s*(?:[-*•]|\(?[a-dA-D][).])\s+(.+)$/);
+    if (m && m[1].trim()) out.push(m[1].trim());
+  }
+  return [...new Set(out)].slice(0, 8);
+}
+
+function buildQuizWidget(seg) {
+  const wrap = el("div", "quiz");
+  wrap.appendChild(el("div", "quiz-head", "📋 Answer the questions — then hit Submit"));
+  const uid = "quiz_" + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
+  seg.items.forEach((item, idx) => {
+    const q = el("div", "q");
+    const qt = el("div", "q-text");
+    qt.appendChild(mdToHtml((idx + 1) + ". " + item.text));
+    q.appendChild(qt);
+    const opts = parseOptions(item);
+    if (opts.length >= 2) {
+      const box = el("div", "q-opts");
+      opts.forEach((label) => {
+        const lab = el("label", "q-opt");
+        const r = document.createElement("input");
+        r.type = "radio";
+        r.name = uid + "_" + idx;
+        r.value = label;
+        lab.appendChild(r);
+        lab.appendChild(document.createTextNode(" " + label));
+        box.appendChild(lab);
+      });
+      q.appendChild(box);
+    } else {
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.className = "q-input";
+      inp.placeholder = "Your answer…";
+      inp.dataset.qidx = String(idx);
+      q.appendChild(inp);
+    }
+    wrap.appendChild(q);
+  });
+  const row = el("div", "quiz-actions");
+  const btn = el("button", "primary quiz-submit", "Submit answers");
+  const msg = el("span", "quiz-msg muted", "");
+  row.appendChild(btn);
+  row.appendChild(msg);
+  wrap.appendChild(row);
+  btn.onclick = () => {
+    const answers = [];
+    let any = false;
+    wrap.querySelectorAll(".q").forEach((qEl, idx) => {
+      const r = qEl.querySelector("input[type=radio]:checked");
+      const inp = qEl.querySelector("input.q-input");
+      const v = r ? r.value : (inp ? inp.value.trim() : "");
+      if (v) any = true;
+      answers.push((idx + 1) + ". " + (v || "—"));
+    });
+    if (!any) { msg.textContent = "Answer at least one question first"; return; }
+    btn.disabled = true;
+    msg.textContent = "✓ sent";
+    $("#input").value = answers.join("\n");
+    sendMessage();
+  };
+  return wrap;
+}
+
+// Render assistant text: markdown segments + any embedded question widgets.
+function renderAssistantRich(container, text) {
+  container.innerHTML = "";
+  for (const seg of extractQuizSegments(String(text || ""))) {
+    if (seg.type === "quiz") container.appendChild(buildQuizWidget(seg));
+    else container.appendChild(mdToHtml(seg.text));
+  }
+}
+
 function mdToHtml(src) {
   // extract fenced code blocks first; placeholders are swapped for
   // real <pre> nodes AFTER the HTML is built (pushing DOM nodes into
@@ -279,7 +432,7 @@ function appendStoredMessage(msg) {
   if (msg.role === "user") addUserMessage(typeof msg.content === "string" ? msg.content : "");
   else if (msg.role === "assistant") {
     const shell = addAssistantShell();
-    if (msg.content) appendMarkdown(shell.bubble, msg.content);
+    if (msg.content) renderAssistantRich(shell.bubble, msg.content);
     if (msg.tool_calls && msg.tool_calls.length) {
       shell.toolsBox.classList.remove("hidden");
       for (const tc of msg.tool_calls) {
@@ -450,7 +603,12 @@ async function sendMessage() {
         break;
       case "done":
         cursor.remove();
-        if (!acc && ev.text) { acc = ev.text; appendMarkdown(shell.bubble, acc); }
+        if (!acc && ev.text) acc = ev.text;
+        if (acc) {
+          // final render: markdown + any interactive question widgets
+          shell.bubble.innerHTML = "";
+          renderAssistantRich(shell.bubble, acc);
+        }
         learning = ev.learning;
         if (learning && (learning.skills || learning.facts || []).length) {
           const note = el("div", "learn-note");
@@ -528,7 +686,36 @@ async function openSettings() {
     $("#test-result").textContent = "";
     $("#save-result").textContent = "";
     $("#modal-settings").classList.remove("hidden");
+    // pull every known model for the selected provider so the full list
+    // is visible WITHOUT clearing the field first
+    try { provState = provState || await api("/api/providers"); } catch (e) {}
+    renderSettingModelList(state.provider, cfg);
   } catch (e) { alert("Could not load settings: " + e.message); }
+}
+
+function renderSettingModelList(name, cfg) {
+  const box = $("#set-models-all");
+  if (!box) return;
+  cfg = cfg || state.config || {};
+  let models = ((cfg.providers || {})[name] || {}).models || [];
+  if (!models.length) {
+    models = (((provState || {}).providers || []).find(p => p.name === name) || {}).models || [];
+  }
+  const dl = $("#set-model-list");
+  if (dl) dl.innerHTML = models.map(m => `<option value="${escapeHtml(m)}">`).join("");
+  if (!models.length) { box.innerHTML = ""; return; }
+  box.innerHTML =
+    `<div class="muted" style="margin-top:6px">All ${models.length} ${escapeHtml(name)} models — click one to use it:</div>` +
+    `<div style="max-height:132px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px;background:var(--bg2)">` +
+    models.map(m => `<span class="badge-pill set-model-chip" data-m="${escapeHtml(m)}" style="margin:2px;cursor:pointer">${escapeHtml(m)}</span>`).join("") +
+    `</div>`;
+  box.querySelectorAll(".set-model-chip").forEach(ch => {
+    ch.onclick = () => {
+      $("#set-model").value = ch.dataset.m;
+      box.querySelectorAll(".set-model-chip").forEach(c => c.classList.remove("sel"));
+      ch.classList.add("sel");
+    };
+  });
 }
 
 function renderProviderCards(cfg) {
@@ -562,6 +749,7 @@ function fillProviderForm(cfg, name) {
   $("#set-model").value = p.model || "";
   $("#set-base").value = p.base_url || "";
   $("#set-key").disabled = name === "mock";
+  renderSettingModelList(name, cfg);
 }
 
 async function saveSettings() {

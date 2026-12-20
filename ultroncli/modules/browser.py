@@ -13,7 +13,9 @@ Artifacts (screenshots, snapshots) are stored in UData/browser/.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import time
 from html.parser import HTMLParser
 from pathlib import Path
@@ -69,6 +71,39 @@ class _FormParser(HTMLParser):
             self._a_buf.append(data)
 
 
+def _browser_available() -> bool:
+    """A launchable browser exists: Playwright's bundled chromium, or a
+    system Edge/Chrome that Playwright drives via channel= (Windows
+    machines always have one of these - no download needed)."""
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA", "")) / "ms-playwright"
+        local = [
+            Path(os.environ.get("ProgramFiles(x86)",
+                                r"C:\Program Files (x86)"))
+            / "Microsoft/Edge/Application/msedge.exe",
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+            / "Microsoft/Edge/Application/msedge.exe",
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+            / "Google/Chrome/Application/chrome.exe",
+            Path(os.environ.get("ProgramFiles(x86)",
+                                r"C:\Program Files (x86)"))
+            / "Google/Chrome/Application/chrome.exe",
+        ]
+        for p in local:
+            if p.is_file():
+                return True
+    else:
+        base = Path.home() / ".cache" / "ms-playwright"
+        for name in ("chromium", "chromium-browser", "google-chrome",
+                     "chrome"):
+            if shutil.which(name):
+                return True
+    try:
+        return base.is_dir() and any(base.glob("chromium*"))
+    except Exception:
+        return False
+
+
 def engine_status() -> Dict[str, Any]:
     try:
         import playwright.sync_api  # noqa: F401
@@ -79,15 +114,21 @@ def engine_status() -> Dict[str, Any]:
     if cfg_mode == "none":
         return {"engine": "none", "playwright_installed": have_pw,
                 "note": "Browser disabled in config (features.browser=none)."}
-    if have_pw:
+    if have_pw and _browser_available():
         return {"engine": "playwright", "playwright_installed": True,
                 "note": "Full browser control available."}
+    if have_pw:
+        return {"engine": "fallback", "playwright_installed": True,
+                "note": ("Playwright installed but no browser binary yet - "
+                         "using the lightweight fetch-browser (open/inspect, "
+                         "no screenshots). Install one with: "
+                         "python -m playwright install chromium")}
     return {"engine": "fallback",
             "playwright_installed": False,
             "note": ("Playwright not installed - using the lightweight "
                      "fetch-browser (open/inspect/fill, no screenshots). "
                      "Install full control: pip install ultroncli[browser] "
-                     "&& playwright install chromium")}
+                     "&& python -m playwright install chromium")}
 
 
 def _require_engine() -> str:
@@ -96,12 +137,28 @@ def _require_engine() -> str:
 
 
 def _pw_page():
-    """Lazily start Playwright Chromium."""
+    """Lazily start a browser: bundled chromium first, then the system
+    Edge/Chrome channels (no download needed on Windows), then Chrome."""
     if _state.get("page") is not None:
         return _state["page"]
     from playwright.sync_api import sync_playwright
     pw = sync_playwright().start()
-    browser = pw.chromium.launch(headless=True)
+    last_err: Optional[Exception] = None
+    browser = None
+    for kwargs in ({}, {"channel": "msedge"}, {"channel": "chrome"}):
+        try:
+            browser = pw.chromium.launch(headless=True, **kwargs)
+            break
+        except Exception as e:
+            last_err = e
+    if browser is None:
+        try:
+            pw.stop()
+        except Exception:
+            pass
+        raise RuntimeError(
+            f"No launchable browser ({last_err}). Install one with: "
+            f"python -m playwright install chromium")
     page = browser.new_page(viewport={"width": 1280, "height": 800})
     _state.update({"pw": pw, "page": page, "engine": "playwright"})
     return page

@@ -77,8 +77,10 @@
           <input type="password" id="set-key" placeholder="paste key&hellip;" autocomplete="off">
         </label>
         <label>Model
-          <input type="text" id="set-model" placeholder="model id">
+          <input type="text" id="set-model" list="set-model-list" placeholder="model id — or click any model below">
+          <datalist id="set-model-list"></datalist>
         </label>
+        <div id="set-models-all"></div>
         <label>Base URL <span class="muted">(advanced)</span>
           <input type="text" id="set-base" placeholder="https://...">
         </label>

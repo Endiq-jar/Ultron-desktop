@@ -622,6 +622,51 @@ class TestBrowserStillWorks(unittest.TestCase):
         st = engine_status()
         self.assertIn("engine", st)
 
+    def test_engine_status_is_honest_about_binary(self):
+        """playwright engine only when a launchable browser exists;
+        otherwise the note must say how to install one."""
+        from ultroncli.modules import browser
+        st = browser.engine_status()
+        self.assertIn(st["engine"], ("playwright", "fallback", "none"))
+        try:
+            import playwright.sync_api  # noqa: F401
+            have_pw = True
+        except Exception:
+            have_pw = False
+        if st["engine"] == "playwright":
+            self.assertTrue(have_pw)
+            self.assertTrue(browser._browser_available())
+        elif have_pw and st["engine"] == "fallback":
+            self.assertIn("install", st["note"].lower())
+        if st["engine"] != "none":
+            self.assertIsInstance(st["playwright_installed"], bool)
+
+    def test_browser_open_returns_dict_even_when_broken(self):
+        """A dead URL or missing browser yields a clean {ok: False}
+        dict - never an exception out of the tool."""
+        from ultroncli.modules.browser import open_url
+        r = open_url("http://127.0.0.1:9/nothing-here")
+        self.assertIsInstance(r, dict)
+        self.assertIn("ok", r)
+
+    def test_pw_page_launches_or_raises_install_hint(self):
+        from ultroncli.modules import browser
+        try:
+            import playwright.sync_api  # noqa: F401
+            have_pw = True
+        except Exception:
+            have_pw = False
+        if not have_pw:
+            with self.assertRaises(Exception):
+                browser._pw_page()
+        elif browser._browser_available():
+            page = browser._pw_page()
+            self.assertIsNotNone(page)
+            browser.close()
+        else:
+            with self.assertRaisesRegex(RuntimeError, "playwright install"):
+                browser._pw_page()
+
     def test_research_and_slides_still_work(self):
         from ultroncli.modules.research import format_search_results
         out = format_search_results([{"title": "t", "url": "u",
