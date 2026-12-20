@@ -70,6 +70,10 @@ def build_one(arch: str, onefile: bool) -> Path:
     datas = []
     if static.is_dir():
         datas.append((str(static), "ultroncli/server/static"))
+    # bundle repo config + personas so the exe behaves like the source app
+    configs = ROOT / "configs" / "ultroncli"
+    if configs.is_dir():
+        datas.append((str(configs), "configs/ultroncli"))
 
     out_name = f"UltronCLI-{arch}" + ("" if onefile else "-portable")
     cmd = [

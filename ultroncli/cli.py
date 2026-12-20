@@ -41,9 +41,14 @@ def _print_event(ev: Dict[str, Any]) -> None:
 
 
 def cmd_chat(args: argparse.Namespace) -> int:
+    from ultroncli.config import get_config
     from ultroncli.server.httpd import serve_forever
+    cfg_open = bool(get_config().get("server", {}).get("open_browser"))
+    # packaged exe: double-click should show the UI, not just a console
+    auto_open = bool(getattr(sys, "frozen", False))
+    open_browser = not args.no_browser and (args.open or cfg_open or auto_open)
     serve_forever(host=args.host, port=args.port,
-                  open_browser=args.open and not args.no_browser)
+                  open_browser=open_browser)
     return 0
 
 

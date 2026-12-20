@@ -403,23 +403,48 @@ def make_server(host: str = "0.0.0.0", port: int = 8787) -> ThreadingHTTPServer:
     return httpd
 
 
+def _is_ultron_running(port: int) -> bool:
+    """True when an UltronCLI UI is already served on this port."""
+    try:
+        import urllib.request
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/",
+                                    timeout=1.5) as resp:
+            return b"UltronCLI" in resp.read(8192)
+    except Exception:
+        return False
+
+
 def serve_forever(host: Optional[str] = None, port: Optional[int] = None,
                   open_browser: bool = False) -> None:
     cfg = get_config().get("server", {})
     host = host or cfg.get("host", "0.0.0.0")
     port = int(port or cfg.get("port", 8787))
-    # find a free port if busy
+    # find a free port if busy; if UltronCLI itself already owns the
+    # preferred port, point the user at the running instance instead
+    # of starting a twin
     chosen = None
+    already = None
     for p in range(port, port + 20):
         try:
             httpd = make_server(host, p)
             chosen = p
             break
         except OSError:
+            if p == port and _is_ultron_running(p):
+                already = p
             continue
+    if already is not None:
+        print(f"  UltronCLI is already running - chat UI at "
+              f"http://localhost:{already}/")
+        print(f"  UData storage: {udata_path('_').parent}")
+        if open_browser:
+            import webbrowser
+            threading.Timer(0.6, lambda: webbrowser.open(
+                f"http://127.0.0.1:{already}/")).start()
+        return
     if chosen is None:
         raise RuntimeError(f"No free port in {port}..{port + 19}")
-    url = f"http://0.0.0.0:{chosen}/"
+    url = f"http://localhost:{chosen}/"
     print(f"  UltronCLI {__version__} - chat UI at {url}")
     print(f"  UData storage: {udata_path('_').parent}")
     print("  Press Ctrl+C to stop.")

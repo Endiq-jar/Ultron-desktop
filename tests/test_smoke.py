@@ -46,6 +46,40 @@ class TestConfig(unittest.TestCase):
                          json.dumps(masked))
         self.assertTrue(masked["providers"]["groq"]["api_key_set"])
 
+    def test_udata_next_to_exe_when_frozen(self):
+        """Packaged exe stores UData beside the .exe, never in the
+        PyInstaller temp extract dir (and env override still wins)."""
+        import sys
+        import ultroncli.config as C
+        env_backup = os.environ.pop("ULTRON_UDATA", None)
+        frozen_backup = getattr(sys, "frozen", None)
+        exe_backup = sys.executable
+        cache_backup = C._frozen_udata
+        try:
+            app_dir = Path(tempfile.mkdtemp(prefix="frozen-app-"))
+            sys.frozen = True
+            sys.executable = str(app_dir / "UltronCLI-x64.exe")
+            C._frozen_udata = None
+            root = C.udata_root()
+            self.assertEqual(root, app_dir / "UData")
+            self.assertTrue(root.is_dir())
+            self.assertNotIn("_MEI", str(root))       # not the temp dir
+            self.assertEqual(C.udata_root(), root)    # cached
+            # ULTRON_UDATA always wins
+            os.environ["ULTRON_UDATA"] = str(app_dir / "env-UData")
+            self.assertEqual(C.udata_root(), app_dir / "env-UData")
+        finally:
+            if env_backup is not None:
+                os.environ["ULTRON_UDATA"] = env_backup
+            else:
+                os.environ.pop("ULTRON_UDATA", None)
+            if frozen_backup is None:
+                delattr(sys, "frozen")
+            else:
+                sys.frozen = frozen_backup
+            sys.executable = exe_backup
+            C._frozen_udata = cache_backup
+
 
 class TestSkills(unittest.TestCase):
     def test_save_load_index(self):

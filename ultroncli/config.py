@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -29,11 +30,47 @@ def repo_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+# frozen (PyInstaller) UData location, computed once
+_frozen_udata: Optional[Path] = None
+
+
+def _frozen_udata_dir() -> Path:
+    """UData for a packaged exe: next to the .exe, not in the temp
+    _MEIPASS extract dir (which is wiped when the app closes).
+    Falls back to the user profile if the exe folder is not writable
+    (e.g. Program Files)."""
+    exe_dir = Path(sys.executable).resolve().parent
+    candidate = exe_dir / "UData"
+    try:
+        candidate.mkdir(parents=True, exist_ok=True)
+        probe = candidate / ".write-test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        return candidate
+    except OSError:
+        if os.name == "nt":
+            appdata = os.environ.get("LOCALAPPDATA")
+            base = Path(appdata or Path.home()) / "UltronCLI"
+        else:
+            base = Path.home() / ".ultroncli"
+        alt = base / "UData"
+        alt.mkdir(parents=True, exist_ok=True)
+        return alt
+
+
 def udata_root() -> Path:
-    """Root of UData - all runtime files are stored here."""
+    """Root of UData - all runtime files are stored here.
+
+    Precedence: ULTRON_UDATA env > packaged exe folder (frozen) > repo.
+    """
     env = os.environ.get("ULTRON_UDATA")
     if env:
         return Path(env).expanduser().resolve()
+    if getattr(sys, "frozen", False):
+        global _frozen_udata
+        if _frozen_udata is None:
+            _frozen_udata = _frozen_udata_dir()
+        return _frozen_udata
     return repo_root() / "UData"
 
 
