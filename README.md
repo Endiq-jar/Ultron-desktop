@@ -1,4 +1,8 @@
-# ⚙️ UltronCLI
+<p align="center">
+  <img src="ultroncli/server/static/icons/logo.svg" width="110" alt="UltronCLI logo">
+</p>
+
+# UltronCLI
 
 **The AI that really does things — living on your computer.**
 
@@ -228,3 +232,10 @@ ultroncli/
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+### Icon credits
+
+UI icons come from **[With icons Kawaii Icons](https://icon-icons.com/pack/with-icons-kawaii-icons/10844) by Evergrow** (MIT, via icon-icons.com),
+the **[Github git](https://icon-icons.com/icon/github-git/145985)** icon (Apache 2.0),
+icon-icons.com brand logos, and [simple-icons](https://simpleicons.org) (CC0).
+Full mapping: [`ultroncli/server/static/icons/CREDITS.md`](ultroncli/server/static/icons/CREDITS.md).

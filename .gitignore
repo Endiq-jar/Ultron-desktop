@@ -30,3 +30,6 @@ UData/*
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Arena tool scratch (image search downloads)
+image-search/

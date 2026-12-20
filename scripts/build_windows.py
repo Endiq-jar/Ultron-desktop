@@ -86,6 +86,10 @@ def build_one(arch: str, onefile: bool) -> Path:
         "--specpath", str(BUILD),
         "--collect-all", "playwright",   # optional dep; harmless if absent
     ]
+    # app/launcher icon (kawaii Ultron robot - see static/icons/CREDITS.md)
+    icon = ROOT / "ultroncli" / "server" / "static" / "icons" / "logo.ico"
+    if icon.is_file():
+        cmd += ["--icon", str(icon)]
     if onefile:
         cmd.append("--onefile")
     else:

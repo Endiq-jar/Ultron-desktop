@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>UltronCLI</title>
 <link rel="stylesheet" href="style.css">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>&#9881;</text></svg>">
+<link rel="icon" href="icons/logo.svg" type="image/svg+xml">
 </head>
 <body>
 <div id="app">
@@ -13,16 +13,17 @@
   <!-- ======================= SIDEBAR ======================= -->
   <aside id="sidebar">
     <div class="side-head">
-      <div class="brand"><span class="logo">&#9881;</span> UltronCLI</div>
+      <div class="brand"><img class="logo-img" src="icons/logo.svg" alt=""> UltronCLI</div>
       <button id="btn-collapse" title="Collapse sidebar">&#171;</button>
     </div>
-    <button id="btn-new" class="new-chat">+ New chat</button>
+    <button id="btn-new" class="new-chat"><img class="ico" src="icons/chat.png" alt=""> New chat</button>
     <div id="chat-list" class="chat-list"></div>
     <div class="side-foot">
-      <button id="btn-providers">&#129302; Providers <span id="prov-dots"></span></button>
-      <button id="btn-pc">&#128421; PC Control</button>
-      <button id="btn-skills">&#129517; Skills <span id="skill-count"></span></button>
-      <button id="btn-settings">&#9881; Settings</button>
+      <button id="btn-providers"><img class="ico" src="icons/logo.svg" alt=""> Providers <span id="prov-dots"></span></button>
+      <button id="btn-pc"><img class="ico" src="icons/browser.png" alt=""> PC Control</button>
+      <button id="btn-skills"><img class="ico" src="icons/bot.png" alt=""> Skills <span id="skill-count"></span></button>
+      <button id="btn-settings"><img class="ico" src="icons/gear.png" alt=""> Settings</button>
+      <a id="btn-github" class="side-link" href="https://github.com/Endiq-jar/Ultron-desktop" target="_blank" rel="noopener"><img class="ico" src="icons/github.png" alt=""> GitHub</a>
       <div id="status-line">loading&hellip;</div>
     </div>
   </aside>
@@ -37,7 +38,7 @@
 
     <div id="messages">
       <div id="welcome">
-        <h1>UltronCLI</h1>
+        <h1><img class="welcome-logo" src="icons/logo.svg" alt=""> UltronCLI</h1>
         <p>The AI that really does things. Tell me what you need in plain language:</p>
         <div class="chips">
           <button class="chip">Build me a landing page for my bakery</button>
@@ -55,9 +56,9 @@
     <footer id="composer">
       <div id="attach-bar" class="hidden"></div>
       <div class="input-row">
-        <button id="btn-attach" title="Attach a file">&#128206;</button>
+        <button id="btn-attach" title="Attach a file"><img class="ico" src="icons/paperclip.png" alt=""></button>
         <textarea id="input" rows="1" placeholder="Tell UltronCLI what you need&hellip;"></textarea>
-        <button id="btn-send" title="Send">&#10148;</button>
+        <button id="btn-send" title="Send"><img class="ico" src="icons/plane.png" alt=""></button>
       </div>
       <div class="hint">Enter to send &middot; Shift+Enter for newline &middot; files land in UData/inbox/</div>
     </footer>

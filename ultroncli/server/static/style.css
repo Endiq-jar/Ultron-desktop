@@ -278,3 +278,25 @@ label.inline input, label.inline select { margin-left: 4px; }
 .q-input:focus { outline: none; border-color: var(--accent2); }
 .quiz-actions { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
 .set-model-chip.sel { background: var(--accent2); color: #fff; }
+
+/* ===== icons & logos ===== */
+.brand .logo-img { width: 24px; height: 24px; display: block; }
+.ico { width: 16px; height: 16px; object-fit: contain; vertical-align: -3px; margin-right: 6px; }
+.new-chat .ico { margin-right: 7px; }
+#btn-attach .ico, #btn-send .ico { margin-right: 0; width: 18px; height: 18px; vertical-align: -4px; }
+#btn-attach { display: inline-flex; align-items: center; }
+#btn-send { display: inline-flex; align-items: center; justify-content: center; }
+.side-link {
+  display: block; width: 100%; text-align: left; background: none;
+  border: none; color: var(--fg); padding: 8px 6px; border-radius: 6px;
+  font-size: 14px; font-family: inherit; cursor: pointer;
+  box-sizing: border-box; text-decoration: none;
+}
+.side-link:hover { background: var(--bg3); }
+#welcome h1 .welcome-logo {
+  width: 58px; height: 58px; vertical-align: -16px; margin-right: 8px;
+  filter: drop-shadow(0 4px 14px rgba(88, 166, 255, .35));
+}
+.pcard .pname { display: flex; align-items: center; gap: 7px; }
+.plogo { width: 20px; height: 20px; object-fit: contain; flex: none; }
+.plogo.big { width: 26px; height: 26px; }

@@ -377,3 +377,42 @@ class TestAppWindow(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestIconAssets(unittest.TestCase):
+    """Every icon the UI references must exist; the launcher .ico must
+    carry multiple sizes (redesigned kawaii Ultron logo)."""
+
+    ROOT = Path(__file__).resolve().parents[1]
+    STATIC = ROOT / "ultroncli" / "server" / "static"
+
+    def test_index_references_existing_icons(self):
+        import re
+        html = (self.STATIC / "index.html").read_text(encoding="utf-8")
+        refs = re.findall(r'(?:src|href)="(icons/[^"]+)"', html)
+        self.assertGreaterEqual(len(refs), 8, refs)
+        for ref in refs:
+            self.assertTrue((self.STATIC / ref).is_file(), ref)
+
+    def test_provider_logos_exist(self):
+        import re
+        js = (self.STATIC / "app.js").read_text(encoding="utf-8")
+        m = re.search(r"const PROVIDER_LOGOS = \{(.*?)\};", js, re.S)
+        self.assertTrue(m, "PROVIDER_LOGOS missing")
+        for ref in re.findall(r'"(icons/[^"]+)"', m.group(1)):
+            self.assertTrue((self.STATIC / ref).is_file(), ref)
+
+    def test_logo_ico_multi_size(self):
+        ico = self.STATIC / "icons" / "logo.ico"
+        self.assertTrue(ico.is_file(), "launcher icon missing")
+        from PIL import Image
+        im = Image.open(ico)
+        sizes = im.info.get("sizes") or set()
+        self.assertGreaterEqual(len(sizes), 5, sizes)
+        self.assertIn((256, 256), {(s if isinstance(s, tuple) else s)
+                                   for s in sizes})
+
+    def test_build_script_uses_the_icon(self):
+        build = (self.ROOT / "scripts" / "build_windows.py").read_text(
+            encoding="utf-8")
+        self.assertIn("logo.ico", build)

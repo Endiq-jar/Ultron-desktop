@@ -718,6 +718,20 @@ function renderSettingModelList(name, cfg) {
   });
 }
 
+// provider brand logos (icons/ folder - see icons/CREDITS.md)
+const PROVIDER_LOGOS = {
+  gemini: "icons/gemini.png",
+  groq: "icons/groq.svg",
+  openrouter: "icons/openrouter.svg",
+  nvidia: "icons/nvidia.png",
+  arena: "icons/arena.svg",
+  mock: "icons/bot.png",
+};
+function providerLogo(name) {
+  const src = PROVIDER_LOGOS[name];
+  return src ? `<img class="plogo" src="${src}" alt="">` : "";
+}
+
 function renderProviderCards(cfg) {
   const box = $("#provider-cards");
   box.innerHTML = "";
@@ -725,7 +739,7 @@ function renderProviderCards(cfg) {
     const card = el("div", "pcard" + (name === state.provider ? " active" : ""));
     const nModels = (p.models || []).length;
     card.innerHTML = `
-      <div class="pname">${p.label || name}</div>
+      <div class="pname">${providerLogo(name)}${escapeHtml(p.label || name)}</div>
       <div class="pmodel">${p.model || ""}</div>
       <span class="badge ${p.api_key_set ? "" : "off"}">${p.api_key_set ? "key set" : "no key"}</span>
       ${nModels ? `<span class="badge-pill">${nModels} models</span>` : ""}`;
@@ -838,7 +852,7 @@ function renderProviders() {
     const h = p.health || {};
     const card = el("div", "pcard" + (p.name === (s.active || provSelected) ? " active" : ""));
     card.innerHTML = `
-      <div class="pname">${escapeHtml(p.label)}</div>
+      <div class="pname">${providerLogo(p.name)}${escapeHtml(p.label)}</div>
       <div class="pmodel">${escapeHtml(p.model || "")}</div>
       <span class="plabel ${p.configured ? "" : "off"}">${p.configured ? "● key set" : "○ no key"}</span>
       ${(p.models || []).length ? `<span class="badge-pill">${p.models.length} models</span>` : ""}
