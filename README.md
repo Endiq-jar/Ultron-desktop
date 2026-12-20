@@ -166,7 +166,7 @@ Details: [`docs/learning.md`](docs/learning.md) ·
 
 ---
 
-## Windows autobuild (x64 · x86 · x32)
+## Windows autobuild (x64 · x86 · x32 · xdev)
 
 CI workflow: [`.github/workflows/windows-build.yml`](.github/workflows/windows-build.yml)
 
@@ -175,9 +175,12 @@ CI workflow: [`.github/workflows/windows-build.yml`](.github/workflows/windows-b
 | **x64** | 64-bit | `UltronCLI-x64.exe` (single file) |
 | **x86** | 32-bit | `UltronCLI-x86.exe` (single file) |
 | **x32** | 32-bit | `UltronCLI-x32-portable.zip` (folder build + `.bat`, no unpack delay) |
+| **xdev** | all | one bundle with **everything**: `UltronCLI-x64.exe` + `UltronCLI-x86.exe` + `UltronCLI-x32-portable.zip` |
 
 Runs on every push touching the app, and on tags `v*` — which also creates
-a GitHub Release with all three artifacts attached. Manually: **Actions →
+a GitHub Release with every executable attached. The `UltronCLI-xdev`
+artifact is assembled after the x64/x86 jobs finish and contains the
+x64 exe, the x86 exe and the x32 portable zip together. Manually: **Actions →
 Windows Build → Run workflow** (choose `all` / `x64` / `x86` / `x32`).
 
 Locally: `ultroncli build --arch all` (needs `pip install pyinstaller`
