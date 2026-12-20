@@ -93,7 +93,7 @@ class NvidiaNimProvider(OpenAICompatProvider):
     name = "nvidia"
     label = "NVIDIA NIM"
     default_base_url = "https://integrate.api.nvidia.com/v1"
-    default_model = "deepseek-ai/deepseek-v4.1-flash"
+    default_model = "nvidia/nemotron-3-ultra-550b-a55b"
     capabilities = {CAP_TOOLS, CAP_STREAM, CAP_VISION}
 
     @property

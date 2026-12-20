@@ -9,7 +9,7 @@ router decides which one answers each request.
 | **Gemini** | primary intelligence: reasoning, planning, coding, vision, tool selection | `generativelanguage.googleapis.com/v1beta/openai` | `gemini-3.8-flash` |
 | **Groq** | everyday low-latency chat, transcription | `api.groq.com/openai/v1` | `openai/gpt-oss-120b` |
 | **OpenRouter** | alternative models + failover, free models preferred | `openrouter.ai/api/v1` | `z-ai/glm-5.3:free` |
-| **NVIDIA NIM** | Nemotron / specialized / vision experiments, hosted or self-hosted (no local GPU needed) | `integrate.api.nvidia.com/v1` | `deepseek-ai/deepseek-v4.1-flash` |
+| **NVIDIA NIM** | Nemotron / specialized / vision experiments, hosted or self-hosted (no local GPU needed) | `integrate.api.nvidia.com/v1` | `nvidia/nemotron-3-ultra-550b-a55b` |
 | **Arena AI** | advanced coding, repo analysis, refactoring | `api.arena.ai/v1` | `arena-auto` |
 | *mock* | offline tests / `ULTRON_MOCK=1` | — | `mock-1` |
 

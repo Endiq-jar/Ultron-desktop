@@ -33,6 +33,7 @@ class _FakeState:
         self.fail_models = set()       # these model ids return 404
         self.fail_auth = set()         # provider tags whose key is rejected
         self.fail_credit = set()       # provider tags with no credits
+        self.fail_eol = set()          # model ids that are retired (410)
         self.chunked = True
 
 
@@ -78,6 +79,11 @@ class _FakeHandler(BaseHTTPRequestHandler):
                 "message": "Insufficient credits. This account never "
                            "purchased credits."}}).encode()
             status = 402
+        elif (STATE.requests[-1].get("model") in STATE.fail_eol):
+            body = json.dumps({"error": {
+                "message": "The model has reached its end of life and "
+                           "is no longer available."}}).encode()
+            status = 410
         elif STATE.mode == "error500":
             body = json.dumps({"error": {"message": "internal boom"}}).encode()
             status = 500
@@ -114,8 +120,10 @@ class _FakeHandler(BaseHTTPRequestHandler):
                 "choices": [{"finish_reason": "tool_calls",
                              "message": {"content": None, "tool_calls": [{
                                  "id": "call_1", "type": "function",
+                                 "thought_signature": "sig-abc",
                                  "function": {"name": "list_dir",
-                                              "arguments": '{"path": "."}'}}]}}],
+                                              "arguments": '{"path": "."}',
+                                              "thought": "fn-sig"}}]}}],
                 "usage": {"prompt_tokens": 11, "completion_tokens": 7,
                           "total_tokens": 18},
             }
@@ -133,8 +141,10 @@ class _FakeHandler(BaseHTTPRequestHandler):
             chunks = [
                 {"choices": [{"delta": {"tool_calls": [{
                     "index": 0, "id": "call_9",
+                    "thought_signature": "sig-abc",
                     "function": {"name": "list_dir",
-                                 "arguments": '{"pa'}}]}}]},
+                                 "arguments": '{"pa',
+                                 "thought": "fn-sig"}}]}}]},
                 {"choices": [{"delta": {"tool_calls": [{
                     "index": 0,
                     "function": {"arguments": 'th": "."}'}}]}}]},
@@ -182,6 +192,7 @@ class FakeAPIServer(unittest.TestCase):
         STATE.fail_models = set()
         STATE.fail_auth = set()
         STATE.fail_credit = set()
+        STATE.fail_eol = set()
 
     # ----------------------------------------------------------- helpers
     def _base(self, tag: str) -> str:
@@ -544,6 +555,73 @@ class TestFailover(FakeAPIServer):
             if cpath.exists():
                 cpath.unlink()
             cfgmod.invalidate_cache()
+
+    def test_tool_call_extras_preserved(self):
+        # Gemini requires thought_signature on replayed tool calls;
+        # dropping it (old behavior) fails every multi-turn tool chat
+        # with HTTP 400
+        STATE.use_tools = True
+        try:
+            mgr = self._manager(("alpha",))
+            tools = [{"type": "function", "function": {"name": "list_dir"}}]
+            # chat (non-stream) path
+            r = mgr.complete_one([{"role": "user", "content": "list"}],
+                                 "alpha", tools=tools)
+            self.assertEqual(r.tool_calls[0].get("thought_signature"),
+                             "sig-abc")
+            self.assertEqual(r.tool_calls[0]["function"].get("thought"),
+                             "fn-sig")
+            # streaming path
+            events = list(mgr.stream_one([{"role": "user", "content": "x"}],
+                                         "alpha", tools=tools))
+            end = [e for e in events if e["type"] == "end"][0]
+            self.assertEqual(end["tool_calls"][0].get("thought_signature"),
+                             "sig-abc")
+            self.assertEqual(end["tool_calls"][0]["function"].get("thought"),
+                             "fn-sig")
+        finally:
+            STATE.use_tools = False
+
+    def test_non_chat_models_filtered_from_live_list(self):
+        mgr = self._manager(("alpha",))
+        saved = list(STATE.models)
+        try:
+            STATE.models = saved + [
+                {"id": "models/gemini-3.8-live"},
+                {"id": "models/gemini-2.5-flash-image"},
+                {"id": "bigcode/starcoder2-15b"},
+                {"id": "fastino/gliner2-pii"},
+                {"id": "models/antigravity-preview-05-2026"},
+            ]
+            mgr.refresh_provider_models("alpha")
+            known = mgr.registry.known_models("alpha")
+            for bad in ("models/gemini-3.8-live",
+                        "models/gemini-2.5-flash-image",
+                        "bigcode/starcoder2-15b",
+                        "fastino/gliner2-pii",
+                        "models/antigravity-preview-05-2026"):
+                self.assertNotIn(bad, known)
+            self.assertIn("fake-model-1", known)
+        finally:
+            STATE.models = saved
+
+    def test_retired_models_are_remembered(self):
+        mgr = self._manager(("alpha",))
+        mgr.registry.refresh("alpha", [{"id": "fake-model-1"},
+                                       {"id": "fake-model-2"}])
+        STATE.mode = "ok"
+        STATE.fail_eol = {"fake-model-1"}
+        events = list(mgr.stream([{"role": "user", "content": "hi"}],
+                                 provider=""))
+        self.assertTrue([e for e in events if e["type"] == "end"],
+                        [e for e in events if e["type"] == "error"])
+        sc = mgr.registry.scores("alpha")
+        self.assertIn("fake-model-1", sc)
+        self.assertFalse(sc["fake-model-1"]["ok"])
+        self.assertEqual(sc["fake-model-1"]["error"], "retired")
+        # the dead model is now ranked LAST (tested-fail bucket)
+        ranked = mgr.registry.rank_models("alpha", "tools")
+        self.assertEqual(ranked[-1], "fake-model-1")
 
     def test_complete_failover_json_validation(self):
         STATE.mode = "invalid"   # alpha returns HTML -> invalid output

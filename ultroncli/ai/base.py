@@ -208,8 +208,16 @@ class ProviderBase:
 
 
 _NON_CHAT_RE = re.compile(
+    # generic non-chat services
     r"embed|rerank|whisper|transcribe|tts|lyria|music|moderation|"
-    r"reward|parse|prompt-guard|guard-|score", re.I)
+    r"reward|parse|prompt-guard|guard-|score|safety|"
+    # gemini live/audio-only (WebSocket bidiGenerateContent only)
+    r"native-audio|[-_]live([-_.]|$)|live-translate|"
+    # gemini models that are not plain generateContent chat
+    r"antigravity|deep-research|robotics|computer-use|decision|"
+    r"aqa|nano-banana|-image|"
+    # nvidia catalogue junk: code-completion / NER / PII classifiers
+    r"starcoder|gliner|pii", re.I)
 
 
 def _http_detail(err: urllib.error.HTTPError) -> str:
@@ -276,14 +284,26 @@ class OpenAICompatProvider(ProviderBase):
                     got_any = True
                     idx = tc.get("index", len(tool_acc))
                     acc = tool_acc.setdefault(idx, {"id": "", "name": "",
-                                                    "arguments": ""})
+                                                    "arguments": "",
+                                                    "extra": {},
+                                                    "fn_extra": {}})
                     if tc.get("id"):
                         acc["id"] = tc["id"]
+                    # keep provider-specific fields (Gemini returns
+                    # thought_signature on tool calls; dropping it makes
+                    # every multi-turn tool replay fail with HTTP 400)
+                    for k, v in tc.items():
+                        if k not in ("index", "id", "type", "function") \
+                                and v is not None:
+                            acc["extra"][k] = v
                     fn = tc.get("function") or {}
                     if fn.get("name"):
                         acc["name"] += fn["name"]
                     if fn.get("arguments"):
                         acc["arguments"] += fn["arguments"]
+                    for k, v in fn.items():
+                        if k not in ("name", "arguments") and v is not None:
+                            acc["fn_extra"][k] = v
                 if choice.get("finish_reason"):
                     finish = choice["finish_reason"]
         if not got_any and not tool_acc:
@@ -299,10 +319,14 @@ class OpenAICompatProvider(ProviderBase):
                 json.loads(args)
             except Exception:
                 args = "{}"
-            tool_calls.append({
+            fn_out = {"name": acc["name"], "arguments": args}
+            fn_out.update(acc.get("fn_extra") or {})
+            tc_out = {
                 "id": acc["id"] or f"call_{idx}", "type": "function",
-                "function": {"name": acc["name"], "arguments": args},
-            })
+                "function": fn_out,
+            }
+            tc_out.update(acc.get("extra") or {})
+            tool_calls.append(tc_out)
         yield {"type": "end", "finish": finish, "tool_calls": tool_calls,
                "usage": usage.to_dict(), "model": payload.get("model", ""),
                "provider": self.name}
@@ -341,15 +365,23 @@ class OpenAICompatProvider(ProviderBase):
                                 provider=self.name) from e
         tool_calls = []
         for tc in (msg.get("tool_calls") or []):
-            fn = tc.get("function", {})
+            fn = tc.get("function", {}) or {}
             args = fn.get("arguments") or "{}"
             try:
                 json.loads(args)
             except Exception:
                 args = "{}"
-            tool_calls.append({"id": tc.get("id", "call_0"), "type": "function",
-                               "function": {"name": fn.get("name", ""),
-                                            "arguments": args}})
+            fn_out = {"name": fn.get("name", ""), "arguments": args}
+            # preserve provider extras (Gemini thought_signature, ...)
+            for k, v in fn.items():
+                if k not in ("name", "arguments") and v is not None:
+                    fn_out[k] = v
+            tc_out = {"id": tc.get("id", "call_0"), "type": "function",
+                      "function": fn_out}
+            for k, v in tc.items():
+                if k not in ("id", "type", "function") and v is not None:
+                    tc_out[k] = v
+            tool_calls.append(tc_out)
         return CompletionResult(
             text=msg.get("content") or "",
             provider=self.name,

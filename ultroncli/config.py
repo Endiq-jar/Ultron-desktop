@@ -130,7 +130,7 @@ DEFAULTS: Dict[str, Any] = {
             "label": "NVIDIA NIM",
             "base_url": "https://integrate.api.nvidia.com/v1",
             "api_key": "",
-            "model": "deepseek-ai/deepseek-v4.1-flash",
+            "model": "nvidia/nemotron-3-ultra-550b-a55b",
         },
         "arena": {
             "label": "Arena AI",

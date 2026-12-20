@@ -85,7 +85,7 @@ tool calls (see [`docs/providers.md`](docs/providers.md)):
 | Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-3.8-flash` |
 | Groq | `https://api.groq.com/openai/v1` | `openai/gpt-oss-120b` |
 | OpenRouter | `https://openrouter.ai/api/v1` | `z-ai/glm-5.3:free` |
-| NVIDIA NIM | `https://integrate.api.nvidia.com/v1` | `deepseek-ai/deepseek-v4.1-flash` |
+| NVIDIA NIM | `https://integrate.api.nvidia.com/v1` | `nvidia/nemotron-3-ultra-550b-a55b` |
 | Arena AI | `https://api.arena.ai/v1` | `arena-auto` |
 
 `ai/manager.py` (`get_manager()`) routes each request by task type

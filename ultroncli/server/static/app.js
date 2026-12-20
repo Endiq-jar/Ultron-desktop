@@ -132,12 +132,30 @@ function escapeHtml(s) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+function makeCodeBlock(f) {
+  const pre = document.createElement("pre");
+  const code = document.createElement("code");
+  code.textContent = String(f.code ?? "").replace(/\n$/, "");
+  pre.appendChild(code);
+  const btn = el("button", "copy", "copy");
+  btn.onclick = () => {
+    navigator.clipboard.writeText(String(f.code ?? "")).then(() => {
+      btn.textContent = "copied!";
+      setTimeout(() => (btn.textContent = "copy"), 1200);
+    });
+  };
+  pre.appendChild(btn);
+  return pre;
+}
+
 function mdToHtml(src) {
-  // extract fenced code blocks first
+  // extract fenced code blocks first; placeholders are swapped for
+  // real <pre> nodes AFTER the HTML is built (pushing DOM nodes into
+  // the line array used to stringify them as "[object Object]")
   const fences = [];
-  src = src.replace(/```(\w*)\n([\s\S]*?)```/g, (m, lang, code) => {
+  src = String(src ?? "").replace(/```(\w*)\n([\s\S]*?)```/g, (m, lang, code) => {
     fences.push({ lang, code });
-    return `\x00CODE${fences.length - 1}\x00`;
+    return `\n\x00CODE${fences.length - 1}\x00\n`;
   });
   let h = escapeHtml(src);
 
@@ -156,6 +174,9 @@ function mdToHtml(src) {
   h = h.replace(/`([^`\n]+)`/g, (m, c) => `<code>${c}</code>`);
   h = h.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
   h = h.replace(/(^|[^*\w])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+  h = h.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+  h = h.replace(/!\[([^\]\n]*)\]\((https?:\/\/[^)\s]+)\)/g,
+    '<img src="$2" alt="$1" style="max-width:100%">');
   h = h.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g,
     '<a href="$2" target="_blank" rel="noopener">$1</a>');
   h = h.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g,
@@ -164,58 +185,61 @@ function mdToHtml(src) {
   // block elements line by line
   const lines = h.split("\n");
   const out = [];
-  let list = null, codeBlock = false;
+  let list = null;
   const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
   for (const line of lines) {
     const t = line.trim();
-    const codeM = t.match(/^\x00CODE(\d+)\x00$/);
-    if (codeM) {
+    if (t.includes("\x00CODE")) { closeList(); out.push(line); continue; }
+    const hm = t.match(/^(#{1,6})\s+(.*)$/);
+    if (hm) {
       closeList();
-      const f = fences[+codeM[1]];
-      const pre = document.createElement("pre");
-      const code = document.createElement("code");
-      code.textContent = f.code.replace(/\n$/, "");
-      pre.appendChild(code);
-      const btn = el("button", "copy", "copy");
-      btn.onclick = () => {
-        navigator.clipboard.writeText(f.code).then(() => {
-          btn.textContent = "copied!"; setTimeout(() => (btn.textContent = "copy"), 1200);
-        });
-      };
-      pre.appendChild(btn);
-      out.push({ node: pre });
-      continue;
+      const lvl = hm[1].length;
+      out.push(`<h${lvl}>${hm[2]}</h${lvl}>`);
     }
-    if (/^###\s+/.test(t)) { closeList(); out.push(`<h3>${t.slice(4)}</h3>`); }
-    else if (/^##\s+/.test(t)) { closeList(); out.push(`<h2>${t.slice(3)}</h2>`); }
-    else if (/^#\s+/.test(t)) { closeList(); out.push(`<h1>${t.slice(2)}</h1>`); }
     else if (/^(-{3,}|\*{3,})$/.test(t)) { closeList(); out.push("<hr>"); }
     else if (/^>\s?/.test(t)) { closeList(); out.push(`<blockquote>${t.replace(/^>\s?/, "")}</blockquote>`); }
+    else if (/^[-*]\s+\[([ xX])\]\s+(.*)$/.test(t)) {
+      const m = t.match(/^[-*]\s+\[([ xX])\]\s+(.*)$/);
+      if (list !== "ul") { closeList(); out.push("<ul>"); list = "ul"; }
+      out.push(`<li class="task">${m[1].toLowerCase() === "x" ? "☑" : "☐"} ${m[2]}</li>`);
+    }
     else if (/^[-*]\s+/.test(t)) {
       if (list !== "ul") { closeList(); out.push("<ul>"); list = "ul"; }
       out.push(`<li>${t.slice(2)}</li>`);
-    } else if (/^\d+\.\s+/.test(t)) {
+    } else if (/^\d+[.)]\s+/.test(t)) {
       if (list !== "ol") { closeList(); out.push("<ol>"); list = "ol"; }
-      out.push(`<li>${t.replace(/^\d+\.\s+/, "")}</li>`);
+      out.push(`<li>${t.replace(/^\d+[.)]\s+/, "")}</li>`);
     } else if (t === "") { closeList(); }
     else {
       closeList();
-      if (/^<table>|^<h[123]>|^<hr>|^<blockquote>/.test(t)) out.push(t);
+      if (/^<table>|^<h[1-6]>|^<hr>|^<blockquote>/.test(t)) out.push(t);
       else out.push(`<p>${t}</p>`);
     }
   }
   closeList();
 
-  // replace placeholders + raw table/html lines with nodes
   const wrap = document.createElement("div");
-  let html = out.join("\n");
-  // remove wrapping <p> around block html
-  html = html.replace(/<p>(<(?:table|h[123]|hr|blockquote)[\s\S]*?)<\/p>/g, "$1");
-  wrap.innerHTML = html;
-  // swap code placeholders inside built DOM
-  fences.forEach((f, i) => {
-    wrap.querySelectorAll(`p`).forEach(() => {});
-  });
+  wrap.innerHTML = out.join("\n");
+  // swap \x00CODEn\x00 placeholders for real code-block nodes
+  const walker = document.createTreeWalker(wrap, NodeFilter.SHOW_TEXT);
+  const pending = [];
+  while (walker.nextNode()) {
+    const n = walker.currentNode;
+    if (n.nodeValue.includes("\x00CODE")) pending.push(n);
+  }
+  for (const n of pending) {
+    const parts = n.nodeValue.split(/\x00CODE(\d+)\x00/);
+    if (parts.length < 3) continue;
+    const frag = document.createDocumentFragment();
+    parts.forEach((part, i) => {
+      if (i % 2 === 0) {
+        if (part) frag.appendChild(document.createTextNode(part));
+      } else {
+        frag.appendChild(makeCodeBlock(fences[+part] || { lang: "", code: "" }));
+      }
+    });
+    if (n.parentNode) n.parentNode.replaceChild(frag, n);
+  }
   return wrap;
 }
 
@@ -230,7 +254,7 @@ function addUserMessage(text) {
   const m = el("div", "msg user");
   m.appendChild(el("div", "avatar", "🧑"));
   const b = el("div", "bubble");
-  b.textContent = text;
+  appendMarkdown(b, text);
   m.appendChild(b);
   $("#messages").appendChild(m);
   scrollToBottom();

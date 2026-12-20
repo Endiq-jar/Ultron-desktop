@@ -90,7 +90,7 @@ ultroncli build --arch all      # Windows: x64 + x86 + x32
 | Google Gemini | `generativelanguage.googleapis.com/.../openai` | `gemini-3.8-flash` | [aistudio.google.com](https://aistudio.google.com/apikey) |
 | Groq | `api.groq.com/openai/v1` | `openai/gpt-oss-120b` | [console.groq.com](https://console.groq.com/keys) |
 | OpenRouter | `openrouter.ai/api/v1` | `z-ai/glm-5.3:free` | [openrouter.ai](https://openrouter.ai/keys) |
-| NVIDIA NIM | `integrate.api.nvidia.com/v1` | `deepseek-ai/deepseek-v4.1-flash` | [build.nvidia.com](https://build.nvidia.com) (hosted; self-hosted endpoints supported) |
+| NVIDIA NIM | `integrate.api.nvidia.com/v1` | `nvidia/nemotron-3-ultra-550b-a55b` | [build.nvidia.com](https://build.nvidia.com) (hosted; self-hosted endpoints supported) |
 | Arena AI | `api.arena.ai/v1` | `arena-auto` | [platform.arena.ai](https://platform.arena.ai) |
 
 All five are OpenAI-compatible (streaming + tool calls). The built-in

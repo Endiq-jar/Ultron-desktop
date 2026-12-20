@@ -100,6 +100,21 @@ class FailoverManager:
         cap = self.max_models_per_provider
         return seq[:cap] if cap and cap > 0 else seq
 
+    def _mark_model_retired(self, provider: str,
+                            model: Optional[str]) -> None:
+        """Remember models the provider retired (HTTP 410 / 'no longer
+        available') so later conversations deprioritize them instead of
+        retrying every time."""
+        if not model:
+            return
+        reg = getattr(self.manager, "registry", None)
+        if reg is None:
+            return
+        try:
+            reg.record_score(provider, model, False, 0, "retired")
+        except Exception:
+            pass
+
     @staticmethod
     def _next_provider(attempts: List[Tuple[str, Optional[str]]],
                        i: int) -> int:
@@ -206,6 +221,10 @@ class FailoverManager:
                         retry_after = ev.get("retry_after")
                         self.health.record_error(provider, last_error, status,
                                                  retry_after)
+                        low = last_error.lower()
+                        if status == 410 or "no longer available" in low \
+                                or "end of life" in low:
+                            self._mark_model_retired(provider, model)
                         provider_wide = provider_wide_failure(status,
                                                               last_error)
                         buffer_ok = False
@@ -215,6 +234,10 @@ class FailoverManager:
             except ProviderError as e:
                 last_error = str(e)
                 self.health.record_error(provider, last_error, e.status)
+                low = last_error.lower()
+                if e.status == 410 or "no longer available" in low \
+                        or "end of life" in low:
+                    self._mark_model_retired(provider, model)
                 provider_wide = provider_wide_failure(e.status, last_error)
                 buffer_ok = False
 

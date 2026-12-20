@@ -56,11 +56,7 @@ _STATIC: Dict[str, Dict[str, set]] = {
     },
     "nvidia": {
         # every current chat model on integrate.api.nvidia.com
-        "deepseek-ai/deepseek-v4.1-flash": {"tools", "stream"},
-        "deepseek-ai/deepseek-v4-pro": {"tools", "stream"},
-        "deepseek-ai/deepseek-v4-flash": {"tools", "stream"},
-        "deepseek-ai/deepseek-v4-flash-0731": {"tools", "stream"},
-        "deepseek-ai/deepseek-v4-pro-0813": {"tools", "stream"},
+        # (deepseek-v4* all returned HTTP 410 EOL in live runs)
         "nvidia/nemotron-3-ultra-550b-a55b": {"tools", "stream"},
         "nvidia/nemotron-3.5-lightning-30b-a3b": {"tools", "stream"},
         "nvidia/nemotron-3.5-bolt-e4b": {"tools", "stream"},
