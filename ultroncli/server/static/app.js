@@ -425,7 +425,7 @@ function addAssistantShell() {
   m.appendChild(wrap);
   $("#messages").appendChild(m);
   scrollToBottom();
-  return { bubble, toolsBox, root: m };
+  return { bubble, toolsBox, root: m, wrap };
 }
 
 function appendStoredMessage(msg) {
@@ -502,6 +502,7 @@ async function sendMessage() {
   let acc = "";
   let learning = null;
   let toolLine = null;
+  let thinkAcc = "";
 
   try {
     const res = await fetch("/api/chat", {
@@ -557,6 +558,24 @@ async function sendMessage() {
         shell.bubble.appendChild(cursor);
         scrollToBottom();
         break;
+      case "reasoning": {
+        // always-on deep thinking: stream the model's thought process
+        // into a collapsible block above the answer
+        if (!shell.thinkBox) {
+          shell.thinkBox = el("details", "think-box");
+          shell.thinkBox.open = true;
+          shell.thinkBox.appendChild(
+            el("summary", null, "🧠 deep thinking"));
+          shell.thinkText = el("div", "think-text");
+          shell.thinkBox.appendChild(shell.thinkText);
+          shell.wrap.insertBefore(shell.thinkBox, shell.bubble);
+        }
+        thinkAcc += ev.text || "";
+        if (thinkAcc.length > 8000) thinkAcc = thinkAcc.slice(-8000);
+        shell.thinkText.textContent = thinkAcc;
+        scrollToBottom();
+        break;
+      }
       case "tool":
         toolLine = addToolLine(shell.toolsBox, ev.name, ev.args, null, "");
         break;

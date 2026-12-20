@@ -344,6 +344,13 @@ class OpenAICompatProvider(ProviderBase):
                 if not msg_sig:
                     msg_sig = str(delta.get("thought_signature")
                                   or choice.get("thought_signature") or "")
+                # deep-thinking stream: reasoning deltas (Groq gpt-oss,
+                # NIM nemotron, OpenRouter normalized) surface as their
+                # own event type so the UI can show the thought process
+                rtext = (delta.get("reasoning")
+                         or delta.get("reasoning_content"))
+                if rtext:
+                    yield {"type": "reasoning", "text": str(rtext)}
                 text = delta.get("content")
                 if text:
                     got_any = True
@@ -473,6 +480,16 @@ class OpenAICompatProvider(ProviderBase):
             raw={"choices_count": len(data.get("choices") or [])},
         )
 
+    def _reasoning_fields(self, model: str) -> Dict[str, Any]:
+        """Always-on deep-thinking request fields.
+
+        Hardwired on purpose - there is no config switch to turn this
+        off. The base returns {} because unknown endpoints may reject
+        unknown parameters with a 400; provider subclasses add their
+        own documented field (see providers5.py).
+        """
+        return {}
+
     def _payload(self, messages, tools, model, max_tokens, temperature,
                  stream: bool) -> Dict[str, Any]:
         if self.name == "gemini":
@@ -489,6 +506,9 @@ class OpenAICompatProvider(ProviderBase):
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        # deep thinking: always requested, never disable-able
+        payload.update(self._reasoning_fields(
+            str(model or self.model or "")))
         if tools and CAP_TOOLS in self.capabilities:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"

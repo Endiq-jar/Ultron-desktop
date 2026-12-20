@@ -35,6 +35,12 @@ class GeminiProvider(OpenAICompatProvider):
     default_model = "gemini-3.8-flash"
     capabilities = {CAP_TOOLS, CAP_STREAM, CAP_VISION}
 
+    def _reasoning_fields(self, model: str) -> Dict[str, Any]:
+        # "high" is the documented deep level on every supported Gemini
+        # line (3.x and 4.x map reasoning_effort -> thinking_level);
+        # Gemini 3/4 cannot turn thinking off anyway
+        return {"reasoning_effort": "high"}
+
 
 class GroqProvider(OpenAICompatProvider):
     """Groq - fast intelligence: low-latency chat, summarisation, quick
@@ -45,6 +51,19 @@ class GroqProvider(OpenAICompatProvider):
     default_base_url = "https://api.groq.com/openai/v1"
     default_model = "openai/gpt-oss-120b"
     capabilities = {CAP_TOOLS, CAP_STREAM, CAP_TRANSCRIBE}
+
+    def _reasoning_fields(self, model: str) -> Dict[str, Any]:
+        # Groq rejects reasoning_effort outside each model's supported
+        # set with a 400 - gate per family (console.groq.com/docs/
+        # reasoning): gpt-oss and qwen3.8 take low/medium/high; qwen3.6
+        # takes only none|default (default = thinking enabled); every
+        # other model (llama, whisper, minimax...) must not receive it
+        m = (model or "").lower()
+        if "gpt-oss" in m or "qwen3.8" in m:
+            return {"reasoning_effort": "high"}
+        if "qwen3.6" in m:
+            return {"reasoning_effort": "default"}
+        return {}
 
     def _payload(self, messages, tools, model, max_tokens, temperature,
                  stream: bool) -> Dict[str, Any]:
@@ -72,6 +91,11 @@ class OpenRouterProvider(OpenAICompatProvider):
     default_model = "z-ai/glm-5.3:free"
     capabilities = {CAP_TOOLS, CAP_STREAM, CAP_VISION, CAP_FREE}
 
+    def _reasoning_fields(self, model: str) -> Dict[str, Any]:
+        # router-native deep-thinking knob: OpenRouter maps it per
+        # model and ignores it where the model has no reasoning mode
+        return {"reasoning": {"effort": "high"}}
+
     def headers(self) -> Dict[str, str]:
         h = super().headers()
         h.setdefault("X-Title", "UltronCLI")
@@ -94,6 +118,15 @@ class NvidiaNimProvider(OpenAICompatProvider):
     default_base_url = "https://integrate.api.nvidia.com/v1"
     default_model = "nvidia/nemotron-3-ultra-550b-a55b"
     capabilities = {CAP_TOOLS, CAP_STREAM, CAP_VISION}
+
+    def _reasoning_fields(self, model: str) -> Dict[str, Any]:
+        # hosted NIM documents reasoning_effort (none|low|high, default
+        # high) on the Nemotron family; other model families may reject
+        # unknown fields, so only nemotron gets it (thinking is on by
+        # default there regardless - this pins the DEEP level)
+        if "nemotron" in (model or "").lower():
+            return {"reasoning_effort": "high"}
+        return {}
 
     @property
     def self_hosted(self) -> bool:

@@ -442,3 +442,24 @@ class TestIconAssets(unittest.TestCase):
         build = (self.ROOT / "scripts" / "build_windows.py").read_text(
             encoding="utf-8")
         self.assertIn("logo.ico", build)
+
+
+class TestDeepThinking(unittest.TestCase):
+    """Deep thinking is ALWAYS on: persona forces it, the UI renders it,
+    and config exposes no switch to turn it off."""
+
+    ROOT = Path(__file__).resolve().parents[1]
+
+    def test_persona_forces_deep_thinking(self):
+        from ultroncli.core.prompts import BASE_PERSONA
+        self.assertIn("Deep thinking (always on", BASE_PERSONA)
+        self.assertIn("can never be switched off", BASE_PERSONA)
+
+    def test_ui_renders_reasoning_events(self):
+        js = (self.ROOT / "ultroncli" / "server" / "static"
+              / "app.js").read_text(encoding="utf-8")
+        self.assertIn('case "reasoning"', js)
+        self.assertIn("deep thinking", js)
+        css = (self.ROOT / "ultroncli" / "server" / "static"
+               / "style.css").read_text(encoding="utf-8")
+        self.assertIn(".think-box", css)

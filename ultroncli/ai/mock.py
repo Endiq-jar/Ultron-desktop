@@ -41,6 +41,12 @@ class MockProvider(ProviderBase):
     def stream(self, messages, tools=None, model=None, max_tokens=4096,
                temperature=0.4, timeout=180.0) -> Iterator[Dict[str, Any]]:
         text, tool_calls = _reply(messages, tools, False)
+        # deep thinking is always on - even the offline mock shows its
+        # (scripted) thought process so the UI path stays exercised
+        yield {"type": "reasoning",
+               "text": "Mock deep thinking: reading the request, "
+                       "picking the scripted reply, checking the "
+                       "tool contract before answering."}
         if text:
             half = max(1, len(text) // 2)
             yield {"type": "delta", "text": text[:half]}

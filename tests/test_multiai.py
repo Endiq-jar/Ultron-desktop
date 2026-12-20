@@ -35,6 +35,7 @@ class _FakeState:
         self.fail_credit = set()       # provider tags with no credits
         self.fail_eol = set()          # model ids that are retired (410)
         self.fail_terms = set()        # model ids gated (400 terms)
+        self.thinking = False          # emit delta.reasoning chunks
         self.chunked = True
 
 
@@ -169,6 +170,9 @@ class _FakeHandler(BaseHTTPRequestHandler):
                  "usage": {"prompt_tokens": 6, "completion_tokens": 2,
                            "total_tokens": 8}},
             ]
+            if STATE.thinking:
+                chunks.insert(0, {"choices": [{"delta": {
+                    "reasoning": "let me think this through..."}}]})
         out = b"".join(f"data: {json.dumps(c)}\n\n".encode() for c in chunks)
         out += b"data: [DONE]\n\n"
         return out
@@ -203,6 +207,7 @@ class FakeAPIServer(unittest.TestCase):
         STATE.fail_credit = set()
         STATE.fail_eol = set()
         STATE.fail_terms = set()
+        STATE.thinking = False
         # canonical fake catalog: registry.refresh() REPLACES the live
         # list, so a narrowed STATE.models from an earlier class would
         # shrink the sweep pool to one model
@@ -369,6 +374,51 @@ class TestProviderClients(FakeAPIServer):
                   encoding="utf-8")
         m = _re.search(r"const PROVIDER_LOGOS = \{(.*?)\};", js, _re.S)
         self.assertNotIn("arena", m.group(1))
+
+    def test_deep_thinking_always_on(self):
+        # every provider requests its documented deep-reasoning field on
+        # EVERY payload - there is no config switch to turn this off
+        from ultroncli.ai.providers5 import (GeminiProvider, GroqProvider,
+                                             NvidiaNimProvider,
+                                             OpenRouterProvider)
+        msgs = [{"role": "user", "content": "hi"}]
+
+        g = GeminiProvider()
+        p = g._payload(msgs, None, "gemini-3.8-flash", 100, 0.4, True)
+        self.assertEqual(p.get("reasoning_effort"), "high")
+
+        q = GroqProvider()
+        p = q._payload(msgs, None, "openai/gpt-oss-120b", 100, 0.4, True)
+        self.assertEqual(p.get("reasoning_effort"), "high")
+        p = q._payload(msgs, None, "qwen/qwen3.8-27b", 100, 0.4, True)
+        self.assertEqual(p.get("reasoning_effort"), "high")
+        p = q._payload(msgs, None, "qwen/qwen3.6-27b", 100, 0.4, True)
+        self.assertEqual(p.get("reasoning_effort"), "default")
+        # models that would 400 on the parameter never receive it
+        p = q._payload(msgs, None, "llama-3.1-8b-instant", 100, 0.4, True)
+        self.assertNotIn("reasoning_effort", p)
+        p = q._payload(msgs, None, "whisper-large-v3", 100, 0.4, True)
+        self.assertNotIn("reasoning_effort", p)
+
+        o = OpenRouterProvider()
+        p = o._payload(msgs, None, "z-ai/glm-5.3:free", 100, 0.4, True)
+        self.assertEqual(p.get("reasoning"), {"effort": "high"})
+
+        n = NvidiaNimProvider()
+        p = n._payload(msgs, None, "nvidia/nemotron-3-ultra-550b-a55b",
+                       100, 0.4, True)
+        self.assertEqual(p.get("reasoning_effort"), "high")
+        p = n._payload(msgs, None, "some/other-model", 100, 0.4, True)
+        self.assertNotIn("reasoning_effort", p)
+
+        # ...and no toggle exists in config to disable any of it
+        from ultroncli.config import DEFAULTS
+        agent_defaults = DEFAULTS.get("agent", {})
+        for key in ("deep_thinking", "thinking", "reasoning_effort",
+                    "reasoning"):
+            self.assertNotIn(key, agent_defaults)
+        # generous output budget: reasoning tokens share the cap
+        self.assertGreaterEqual(agent_defaults.get("max_tokens", 0), 8192)
 
     def test_google_thought_signature_sentinel(self):
         # replaying an UNSIGNED tool call on Gemini must carry Google's
@@ -666,6 +716,19 @@ class TestFailover(FakeAPIServer):
             if cpath.exists():
                 cpath.unlink()
             cfgmod.invalidate_cache()
+        # stale default output budget lifts to the deep-thinking budget;
+        # an explicit non-default value is the user's choice and stays
+        for saved_max, expect_max in ((4096, 8192), (2048, 2048)):
+            try:
+                cpath.write_text(_json.dumps(
+                    {"agent": {"max_tokens": saved_max}}))
+                cfgmod.invalidate_cache()
+                cfg = cfgmod.load_config()
+                self.assertEqual(cfg["agent"]["max_tokens"], expect_max)
+            finally:
+                if cpath.exists():
+                    cpath.unlink()
+                cfgmod.invalidate_cache()
 
     def test_tool_call_extras_preserved(self):
         # Gemini requires thought_signature on replayed tool calls;
@@ -779,6 +842,24 @@ class TestFailover(FakeAPIServer):
         self.assertNotIn("models/gemini-x", known)
         self.assertEqual(known.count("gemini-x"), 1)
         self.assertIn("bare-model", known)
+
+    def test_reasoning_stream_events(self):
+        # delta.reasoning chunks surface as {"type":"reasoning"} events
+        # so the UI can render the always-on deep-thinking process
+        STATE.thinking = True
+        try:
+            mgr = self._manager(("alpha",))
+            events = list(mgr.stream_one([{"role": "user", "content": "x"}],
+                                         "alpha"))
+            types = [e["type"] for e in events]
+            self.assertIn("reasoning", types)
+            r = [e for e in events if e["type"] == "reasoning"][0]
+            self.assertIn("think", r["text"])
+            # the answer still streams normally alongside it
+            self.assertIn("delta", types)
+            self.assertIn("end", types)
+        finally:
+            STATE.thinking = False
 
     def test_message_level_thought_signature_on_end_event(self):
         # some gateways attach the signature at message level instead

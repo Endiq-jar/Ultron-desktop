@@ -72,7 +72,7 @@ def chat_stream(messages: List[Dict[str, Any]],
         messages, tools=tools, provider=manual,
         capability="tools",
         max_tokens=int(max_tokens or (cfg or load_config())
-                       .get("agent", {}).get("max_tokens", 4096)),
+                       .get("agent", {}).get("max_tokens", 8192)),
         temperature=temperature,
         known_tools={t["function"]["name"] for t in (tools or [])},
     )

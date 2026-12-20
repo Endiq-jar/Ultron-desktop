@@ -178,7 +178,9 @@ DEFAULTS: Dict[str, Any] = {
     "server": {"host": "0.0.0.0", "port": 8787, "open_browser": False},
     "agent": {
         "max_iterations": 25,
-        "max_tokens": 4096,
+        # output budget: deep thinking shares this cap with the visible
+        # answer (reasoning tokens count against it), so it stays generous
+        "max_tokens": 8192,
         "system_prompt": "",       # optional extra appended to the persona
         "persona": "ultron",       # ultron | neutral | path to .md file
     },
@@ -255,6 +257,13 @@ def load_config() -> Dict[str, Any]:
     provs = cfg.get("providers")
     if isinstance(provs, dict) and "arena" in provs:
         provs.pop("arena", None)
+    # the old default output budget (4096) is too small for always-on
+    # deep thinking - reasoning tokens share the cap with the answer
+    # and a high-effort thought process can consume it all; lift the
+    # stale default (explicit user values other than 4096 are respected)
+    agent = cfg.get("agent")
+    if isinstance(agent, dict) and int(agent.get("max_tokens") or 0) == 4096:
+        agent["max_tokens"] = 8192
     # migrate stale SAVED cascade orders: any config written by an
     # older build keeps its old fallback_order forever (saved values
     # override these defaults) - upgrade the known old chains to the
