@@ -15,9 +15,22 @@ router decides which one answers each request.
 
 ## Routing
 
-`ultroncli/ai/router.py` classifies each request (task type + complexity
-1–5) and picks a provider from the preference table
-(`routing.preferences` in config):
+Automatic requests walk the provider **cascade** in this order:
+
+```
+gemini → nvidia → groq → openrouter → arena
+```
+
+Within a provider **all of its models** are tried (the configured model
+first, then the capability registry list — `routing.
+max_models_per_provider`, default 6) before moving to the next
+provider. Unconfigured providers are skipped automatically; the
+provider the user selected as default leads when it is configured.
+Bounded attempts, never infinite retries.
+
+The original per-task-type preference table is still available as an
+opt-in (`routing.strategy = "task"`, preference table in
+`routing.preferences` in config):
 
 ```
 conversation, code_explanation, transcription → groq
@@ -30,12 +43,15 @@ alternative, fallback → openrouter
 - **Manual override**: pass an explicit provider (Settings "default
   provider" is *not* a pin — it only seeds auto-routing; pinning happens
   when the user picks a provider per chat). An explicit pin never
-  silently switches providers.
+  silently switches providers (but still tries that provider's models).
 - **Failover** (`ai/failover.py`): on HTTP 5xx, rate limit, timeout,
-  invalid/empty output or quota exhaustion the router walks the
-  candidate list — bounded by `routing.max_failover_attempts` (default
-  3), never infinite retries, never drops the conversation context, and
-  never switches to a paid model when `prefer_free_models` is on.
+  invalid/empty output or quota exhaustion the router tries the next
+  model of the same provider; auth/connection failures and timeouts
+  skip straight to the next provider. The walk is bounded by
+  `routing.max_failover_attempts` (default 5 providers) ×
+  `max_models_per_provider`, never infinite retries, never drops the
+  conversation context, and never switches to a paid model when
+  `prefer_free_models` is on.
 - **Health & quota** (`ai/health.py`): per-provider latency, error
   counts, consecutive errors, circuit-breaker; daily token budget
   (`routing.daily_token_budget`, 0 = unlimited) and per-provider quota
@@ -72,11 +88,14 @@ failover / free-model toggles, budget, parallel options, health table
 "provider": "gemini",              // default/auto seed
 "providers": { "gemini": {"api_key","base_url","model"}, ... },
 "routing": {
-  "enabled": true, "auto_failover": true, "max_failover_attempts": 3,
+  "enabled": true, "strategy": "cascade",  // or "task" for the table below
+  "auto_failover": true, "max_failover_attempts": 5,
+  "max_models_per_provider": 6,
   "timeout_seconds": 90, "prefer_free_models": true,
   "daily_token_budget": 500000,    // 0 = unlimited
   "parallel_enabled": false, "parallel_providers": ["gemini","groq","openrouter"],
-  "fallback_order": ["openrouter","gemini"], "preferences": {}
+  "fallback_order": ["gemini","nvidia","groq","openrouter","arena"],
+  "preferences": {}                // task table, strategy = "task"
 }
 ```
 

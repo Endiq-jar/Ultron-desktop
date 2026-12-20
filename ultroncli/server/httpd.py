@@ -329,7 +329,8 @@ def _save_provider_config(data: Dict[str, Any]) -> Dict[str, Any]:
 def _routing_config(data: Dict[str, Any]) -> Dict[str, Any]:
     cfg = load_config()
     routing = cfg.setdefault("routing", {})
-    allowed = {"enabled", "auto_failover", "max_failover_attempts",
+    allowed = {"enabled", "strategy", "auto_failover",
+               "max_failover_attempts", "max_models_per_provider",
                "timeout_seconds", "prefer_free_models", "daily_token_budget",
                "parallel_enabled", "parallel_providers", "fallback_order",
                "preferences"}

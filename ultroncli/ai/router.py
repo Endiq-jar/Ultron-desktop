@@ -20,7 +20,12 @@ from typing import Any, Dict, List, Optional, Tuple
 from ultroncli.ai.health import ProviderHealthMonitor, QuotaTracker
 from ultroncli.ai.registry import ModelCapabilityRegistry
 
-# task type -> preferred provider (spec default routing table)
+# provider cascade (spec order): try every model of one provider before
+# moving to the next - unconfigured providers are skipped automatically
+DEFAULT_FALLBACK_ORDER: List[str] = [
+    "gemini", "nvidia", "groq", "openrouter", "arena"]
+
+# task type -> preferred provider (used when routing.strategy = "task")
 DEFAULT_PREFERENCES: Dict[str, str] = {
     "conversation": "groq",
     "reasoning": "gemini",
@@ -218,13 +223,29 @@ class IntelligentRouter:
                     f"(configured: {', '.join(configured)}).")
             ordered = [manual_provider]
             reason = f"manual selection ({manual_provider})"
-        else:
+        elif (self.routing.get("strategy") or "cascade") == "task":
+            # original per-task-type preference table
             pref = prefs.get(ptype) or prefs.get("fallback") or configured[0]
             rest = [p for p in configured if p != pref]
             ordered = ([pref] + self._fallback_order(rest)
                        if pref in configured else self._fallback_order(configured))
             reason = (f"task type '{ptype}', complexity "
                       f"{analysis['complexity']}/5 -> prefers {ordered[0]}")
+        else:
+            # cascade: the user's chain (gemini -> nvidia -> groq ->
+            # openrouter -> arena), unconfigured providers skipped; the
+            # UI-selected default provider leads when it is configured
+            chain = [p for p in (self.routing.get("fallback_order")
+                                 or DEFAULT_FALLBACK_ORDER)
+                     if p in configured]
+            ordered = chain + [p for p in configured if p not in chain]
+            lead = configured[0]
+            if lead in ordered:
+                ordered.remove(lead)
+                ordered.insert(0, lead)
+            reason = (f"cascade: {ordered[0]} first of "
+                      f"{len(ordered)} provider(s) (task '{ptype}', "
+                      f"complexity {analysis['complexity']}/5)")
 
         # apply health/quota: unavailable providers sink to the back (they
         # remain candidates so a failover can still try them last)

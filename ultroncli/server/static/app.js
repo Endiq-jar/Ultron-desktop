@@ -639,8 +639,14 @@ function renderProviders() {
   $("#rt-failover").checked = !!r.auto_failover;
   $("#rt-free").checked = !!r.prefer_free_models;
   $("#rt-parallel").checked = !!r.parallel_enabled;
-  $("#rt-attempts").value = r.max_failover_attempts ?? 3;
+  $("#rt-attempts").value = r.max_failover_attempts ?? 5;
   $("#rt-budget").value = r.daily_token_budget ?? 0;
+  $("#rt-chain").textContent = (r.fallback_order || []).length
+    ? `Cascade: ${r.fallback_order.join(" → ")} — every model of a provider ` +
+      `is tried before switching` +
+      (r.max_models_per_provider
+        ? ` (up to ${r.max_models_per_provider} models each)` : "")
+    : "";
 
   // health table
   const rows = s.providers.map(p => {
@@ -731,7 +737,7 @@ async function saveRouting() {
     auto_failover: $("#rt-failover").checked,
     prefer_free_models: $("#rt-free").checked,
     parallel_enabled: $("#rt-parallel").checked,
-    max_failover_attempts: parseInt($("#rt-attempts").value) || 3,
+    max_failover_attempts: parseInt($("#rt-attempts").value) || 5,
     daily_token_budget: parseInt($("#rt-budget").value) || 0,
   };
   try {

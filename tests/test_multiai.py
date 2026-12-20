@@ -30,6 +30,8 @@ class _FakeState:
         self.requests = []         # every body received
         self.models = [{"id": "fake-model-1", "owned_by": "test"},
                        {"id": "fake-model-2", "owned_by": "test"}]
+        self.fail_models = set()       # these model ids return 404
+        self.fail_auth = set()         # provider tags whose key is rejected
         self.chunked = True
 
 
@@ -59,7 +61,18 @@ class _FakeHandler(BaseHTTPRequestHandler):
         except Exception:
             STATE.requests.append({"_raw": raw[:200]})
 
-        if STATE.mode == "error500":
+        tag = (self.path.strip("/").split("/") or [""])[0]
+        if STATE.fail_auth and tag in STATE.fail_auth:
+            body = json.dumps(
+                {"error": {"message": "Invalid API key provided"}}).encode()
+            status = 401
+        elif STATE.mode == "ok" and \
+                STATE.requests[-1].get("model") in STATE.fail_models:
+            body = json.dumps({"error": {
+                "message": f"model not found: "
+                           f"{STATE.requests[-1].get('model')}"}}).encode()
+            status = 404
+        elif STATE.mode == "error500":
             body = json.dumps({"error": {"message": "internal boom"}}).encode()
             status = 500
         elif STATE.mode == "rate429":
@@ -159,6 +172,9 @@ class FakeAPIServer(unittest.TestCase):
             p = Path(_TMP) / "cache" / name
             if p.exists():
                 p.unlink()
+        # reset fake failure injection for every test
+        STATE.fail_models = set()
+        STATE.fail_auth = set()
 
     # ----------------------------------------------------------- helpers
     def _base(self, tag: str) -> str:
@@ -350,6 +366,40 @@ class TestFailover(FakeAPIServer):
         self.assertNotIn("failover", types)
         self.assertIn("error", types)   # honest error, no silent switch
 
+    def test_model_failover_within_provider(self):
+        # fake-model-1 is unavailable (404) -> same provider's next
+        # model must serve the request; no provider switch
+        mgr = self._manager(("alpha",))
+        mgr.registry.refresh("alpha", [{"id": "fake-model-1"},
+                                       {"id": "fake-model-2"}])
+        STATE.mode = "ok"
+        STATE.fail_models = {"fake-model-2"}
+        events = list(mgr.stream([{"role": "user", "content": "hi"}],
+                                 provider=""))
+        types = [e["type"] for e in events]
+        self.assertIn("end", types)
+        self.assertNotIn("failover", types)      # stayed on alpha
+        end = [e for e in events if e["type"] == "end"][0]
+        self.assertEqual(end["provider"], "alpha")
+        tried_models = [r.get("model") for r in STATE.requests]
+        # model-2 failed -> the SAME provider's model-1 served the request
+        self.assertEqual(tried_models, ["fake-model-2", "fake-model-1"])
+
+    def test_auth_error_skips_provider_models(self):
+        # provider-wide 401: only ONE model of alpha is tried, then
+        # the cascade moves to beta (which succeeds)
+        mgr = self._manager(("alpha", "beta"))
+        mgr.registry.refresh("alpha", [{"id": "fake-model-1"},
+                                       {"id": "fake-model-2"}])
+        STATE.fail_auth = {"alpha"}
+        events = list(mgr.stream([{"role": "user", "content": "hi"}],
+                                 provider=""))
+        end = [e for e in events if e["type"] == "end"]
+        self.assertTrue(end, [e for e in events if e["type"] == "error"])
+        self.assertEqual(end[0]["provider"], "beta")
+        # alpha posted ONCE (not once per model) + beta once
+        self.assertEqual(len(STATE.requests), 2)
+
     def test_complete_failover_json_validation(self):
         STATE.mode = "invalid"   # alpha returns HTML -> invalid output
         mgr = self._manager(("alpha", "beta"), dead=("beta",))
@@ -395,8 +445,31 @@ class TestRouter(FakeAPIServer):
         for k, v in expected.items():
             self.assertEqual(DEFAULT_PREFERENCES[k], v, k)
 
-    def test_route_prefers_task_provider_when_configured(self):
-        cfg = self._cfg(("gemini", "groq", "arena", "nvidia", "openrouter"))
+    def test_cascade_order(self):
+        # gemini -> nvidia -> groq -> openrouter -> arena (unconfigured
+        # skipped), default provider (gemini) leads
+        cfg = self._cfg(("gemini", "nvidia", "groq", "openrouter", "arena"))
+        from ultroncli.ai.manager import AIProviderManager
+        mgr = AIProviderManager(cfg)
+        d = mgr.route("hello there", purpose="conversation")
+        self.assertEqual(d.provider, "gemini")
+        self.assertEqual(d.candidates,
+                         ["gemini", "nvidia", "groq", "openrouter", "arena"])
+        # task type no longer changes the provider order in cascade mode
+        d = mgr.route("refactor this repository", purpose="repo_analysis")
+        self.assertEqual(d.candidates,
+                         ["gemini", "nvidia", "groq", "openrouter", "arena"])
+
+    def test_cascade_skips_unconfigured(self):
+        cfg = self._cfg(("groq", "openrouter"))   # provider = groq (lead)
+        from ultroncli.ai.manager import AIProviderManager
+        mgr = AIProviderManager(cfg)
+        d = mgr.route("hello", purpose="conversation")
+        self.assertEqual(d.candidates, ["groq", "openrouter"])
+
+    def test_task_strategy_uses_preference_table(self):
+        cfg = self._cfg(("gemini", "groq", "arena", "nvidia", "openrouter"),
+                        routing={"strategy": "task"})
         from ultroncli.ai.manager import AIProviderManager
         mgr = AIProviderManager(cfg)
         d = mgr.route("hello there", purpose="conversation")

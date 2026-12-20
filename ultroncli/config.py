@@ -147,16 +147,23 @@ DEFAULTS: Dict[str, Any] = {
     },
     # ---- intelligent routing (Part 2) ----
     "routing": {
-        "enabled": True,              # task-based provider selection
+        "enabled": True,              # automatic provider selection
+        "strategy": "cascade",        # cascade = user's provider chain;
+                                      # task = per-task-type preferences
         "auto_failover": True,        # switch provider on error/timeout
-        "max_failover_attempts": 3,   # distinct providers per request
+        "max_failover_attempts": 5,   # distinct providers per request
+        "max_models_per_provider": 6, # try every model before switching
         "timeout_seconds": 90,
         "prefer_free_models": True,   # OpenRouter free models only when auto
         "daily_token_budget": 500000, # cost protection (0 = unlimited)
         "parallel_enabled": False,    # optional multi-provider comparison
         "parallel_providers": ["gemini", "groq", "openrouter"],
-        "fallback_order": ["openrouter", "gemini"],
+        # the cascade: try every Gemini model, then NVIDIA NIM, then
+        # Groq, then OpenRouter, then Arena - skip unconfigured ones
+        "fallback_order": ["gemini", "nvidia", "groq", "openrouter",
+                           "arena"],
         "preferences": {},            # override DEFAULT_PREFERENCES per type
+                                      # (used when strategy = "task")
     },
     # ---- Windows PC control (Parts 3-12) ----
     "pc": {

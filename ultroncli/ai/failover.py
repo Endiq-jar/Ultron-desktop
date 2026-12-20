@@ -1,9 +1,15 @@
 """FailoverManager - automatic provider switching without losing context.
 
-Rules (per ULTRON spec):
-  * try the routed provider; on error/timeout/invalid output switch to
-    the next compatible candidate;
-  * never infinite-retry: bounded attempts across distinct providers;
+Rules (per ULTRON spec + user cascade request):
+  * try providers in the routed order; within a provider try ALL of its
+    models (configured model first, then the capability registry list);
+  * provider-wide failures (auth, DNS/connection, timeouts, no key)
+    skip the rest of that provider's models immediately;
+  * model-specific failures (404 unknown model, 400, 429, 5xx, invalid
+    output) move to the next model of the same provider;
+  * when a provider's models are exhausted, move to the next provider
+    (gemini -> nvidia -> groq -> openrouter -> arena by default);
+  * never infinite-retry: bounded by max_providers x max_models;
   * the original messages list is never mutated or truncated during
     failover - the user instruction always reaches the winning provider;
   * every attempt is recorded in the health monitor.
@@ -12,26 +18,110 @@ Rules (per ULTRON spec):
 from __future__ import annotations
 
 import time
-from typing import Any, Callable, Dict, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from ultroncli.ai.base import ProviderError
 from ultroncli.ai.health import ProviderHealthMonitor
 from ultroncli.ai.validator import ResponseValidator
 
 # attempts = number of *distinct* providers tried before giving up
-DEFAULT_MAX_PROVIDERS = 3
+DEFAULT_MAX_PROVIDERS = 5
+# models tried per provider before moving to the next provider
+DEFAULT_MAX_MODELS = 6
+
+# messages that mean the whole provider is unreachable/forbidden
+_PROVIDER_WIDE_PATTERNS = (
+    "name or service not known", "nodename nor servname", "getaddrinfo",
+    "connection refused", "connection reset", "network is unreachable",
+    "no route to host", "temporary failure in name resolution",
+    "certificate", "ssl", "proxy", "unauthorized", "invalid api key",
+    "api key not", "permission denied", "no api key", "not configured",
+    "timed out", "timeout", "read timed out",
+)
+
+
+def provider_wide_failure(status: int, message: str) -> bool:
+    """True when trying this provider's other models is pointless."""
+    if status in (401, 403):
+        return True
+    m = (message or "").lower()
+    return any(pat in m for pat in _PROVIDER_WIDE_PATTERNS)
 
 
 class FailoverManager:
     def __init__(self, manager: Any,                  # AIProviderManager
                  health: ProviderHealthMonitor,
                  validator: Optional[ResponseValidator] = None,
-                 max_providers: int = DEFAULT_MAX_PROVIDERS):
+                 max_providers: int = DEFAULT_MAX_PROVIDERS,
+                 max_models_per_provider: int = DEFAULT_MAX_MODELS):
         self.manager = manager
         self.health = health
         self.validator = validator or ResponseValidator()
         self.max_providers = max(1, int(max_providers))
+        self.max_models_per_provider = max(1, int(max_models_per_provider))
 
+    # ---------------------------------------------------------- sequences
+    def _model_sequence(self, provider: str, primary: Optional[str],
+                        capability: str,
+                        prefer_free: bool) -> List[Optional[str]]:
+        """Configured model first, then every known model of this
+        provider (capability-filtered, free-first, bounded)."""
+        seq: List[Optional[str]] = []
+        if primary:
+            seq.append(primary)
+        reg = getattr(self.manager, "registry", None)
+        if reg is not None:
+            try:
+                known = list(reg.known_models(provider))
+            except Exception:
+                known = []
+            usable: List[str] = []
+            for m in known:
+                if m == primary:
+                    continue
+                try:
+                    caps = reg.capabilities(provider, m)
+                except Exception:
+                    caps = set()
+                if caps and capability:
+                    if capability == "tools" and caps.isdisjoint(
+                            {"tools", "stream"}):
+                        continue          # e.g. transcription-only models
+                    if capability != "tools" and capability not in caps:
+                        continue
+                usable.append(m)
+            if prefer_free:
+                def _free(m: str) -> int:
+                    try:
+                        return 0 if "free" in reg.capabilities(provider, m) \
+                            else 1
+                    except Exception:
+                        return 1
+                usable.sort(key=_free)
+            for m in usable:
+                if m not in seq:
+                    seq.append(m)
+        if not seq:
+            seq = [None]                  # provider's own default model
+        return seq[: self.max_models_per_provider]
+
+    @staticmethod
+    def _next_provider(attempts: List[Tuple[str, Optional[str]]],
+                       i: int) -> int:
+        provider = attempts[i][0]
+        for j in range(i + 1, len(attempts)):
+            if attempts[j][0] != provider:
+                return j
+        return len(attempts)
+
+    def _prefer_free(self) -> bool:
+        try:
+            return bool(self.manager.cfg.get("routing", {})
+                        .get("prefer_free_models", True))
+        except Exception:
+            return True
+
+    # -------------------------------------------------------------- stream
     def stream_with_failover(
         self,
         messages: List[Dict[str, Any]],
@@ -46,38 +136,49 @@ class FailoverManager:
         validate: bool = True,
         known_tools: Optional[set] = None,
     ) -> Iterator[Dict[str, Any]]:
-        """Yield stream events, switching providers on failure.
+        """Yield stream events, switching models then providers on failure.
 
         Yields additionally: {"type":"failover", "from","to","reason"} and
-        a final {"type":"end", ...} from the winning provider (or a final
-        {"type":"error", ...} when all candidates are exhausted).
+        a final {"type":"end", ...} from the winning attempt (or a final
+        {"type":"error", ...} when everything is exhausted).
         """
         emit = emit or (lambda e: None)
         tried: List[str] = []
         last_error = ""
         order = [c for c in dict.fromkeys(candidates) if c] or ["gemini"]
+        order = order[: self.max_providers]
+        prefer_free = self._prefer_free()
 
-        for provider in order[: self.max_providers]:
-            if provider in tried:
-                continue
-            if not self.health.is_available(provider) and len(order) > 1 \
-                    and provider != order[0]:
-                # skip known-sick providers unless it's our only hope
-                if any(p not in tried for p in order if p != provider):
-                    continue
-            tried.append(provider)
+        # flat (provider, model) attempt list - all models per provider
+        attempts: List[Tuple[str, Optional[str]]] = []
+        for p in order:
+            primary = (model_by_provider or {}).get(p)
+            for m in self._model_sequence(p, primary, capability,
+                                          prefer_free):
+                attempts.append((p, m))
 
-            if tried and len(tried) > 1:
-                ev = {"type": "failover", "from": tried[-2], "to": provider,
-                      "reason": last_error[:300]}
-                emit(ev)
-                yield ev
+        i = 0
+        while i < len(attempts):
+            provider, model = attempts[i]
+            if provider not in tried:
+                if not self.health.is_available(provider) and len(order) > 1 \
+                        and provider != order[0]:
+                    # skip known-sick providers unless it's our only hope
+                    if any(p != provider and p not in tried for p in order):
+                        i = self._next_provider(attempts, i)
+                        continue
+                tried.append(provider)
+                if len(tried) > 1:
+                    ev = {"type": "failover", "from": tried[-2],
+                          "to": provider, "reason": last_error[:300],
+                          "to_model": model}
+                    emit(ev)
+                    yield ev
 
-            model = (model_by_provider or {}).get(provider)
-            t0 = time.time()
             saw_end = False
             buffer_ok = True
             pending_text: List[str] = []
+            provider_wide = False
 
             try:
                 for ev in self.manager.stream_one(
@@ -110,6 +211,8 @@ class FailoverManager:
                         retry_after = ev.get("retry_after")
                         self.health.record_error(provider, last_error, status,
                                                  retry_after)
+                        provider_wide = provider_wide_failure(status,
+                                                              last_error)
                         buffer_ok = False
                         break
                     else:
@@ -117,17 +220,25 @@ class FailoverManager:
             except ProviderError as e:
                 last_error = str(e)
                 self.health.record_error(provider, last_error, e.status)
+                provider_wide = provider_wide_failure(e.status, last_error)
                 buffer_ok = False
 
             if buffer_ok and saw_end:
                 return
-            # validation failure or stream error -> try next provider
             if not buffer_ok:
+                # provider-wide failure -> skip this provider's other
+                # models; otherwise try the next model (or provider)
+                if provider_wide:
+                    i = self._next_provider(attempts, i)
+                else:
+                    i += 1
                 continue
+            i += 1
 
         yield {"type": "error",
-               "message": (f"All providers failed after {len(tried)} attempt(s) "
-                           f"({', '.join(tried)}). Last error: {last_error}"),
+               "message": (f"All providers failed after {len(tried)} "
+                           f"attempt(s) ({', '.join(tried)}). "
+                           f"Last error: {last_error}"),
                "provider": "", "attempts": tried, "retryable": True}
 
     def _validate_end(self, end_ev: Dict[str, Any], text_parts: List[str],
@@ -157,12 +268,22 @@ class FailoverManager:
         tried: List[str] = []
         last_error = ""
         order = [c for c in dict.fromkeys(candidates) if c] or ["gemini"]
-        for provider in order[: self.max_providers]:
-            if provider in tried:
-                continue
-            tried.append(provider)
+        order = order[: self.max_providers]
+        prefer_free = self._prefer_free()
+
+        attempts: List[Tuple[str, Optional[str]]] = []
+        for p in order:
+            primary = (model_by_provider or {}).get(p)
+            for m in self._model_sequence(p, primary, capability,
+                                          prefer_free):
+                attempts.append((p, m))
+
+        i = 0
+        while i < len(attempts):
+            provider, model = attempts[i]
+            if provider not in tried:
+                tried.append(provider)
             try:
-                model = (model_by_provider or {}).get(provider)
                 result = self.manager.complete_one(
                     messages, provider, tools=tools, model=model,
                     capability=capability, max_tokens=max_tokens,
@@ -173,6 +294,7 @@ class FailoverManager:
                 if not ok:
                     last_error = f"invalid output: {why}"
                     self.health.record_error(provider, last_error)
+                    i += 1
                     continue
                 result.raw = dict(result.raw or {})
                 result.raw["attempts"] = list(tried)
@@ -180,6 +302,10 @@ class FailoverManager:
             except ProviderError as e:
                 last_error = str(e)
                 self.health.record_error(provider, last_error, e.status)
+                if provider_wide_failure(e.status, last_error):
+                    i = self._next_provider(attempts, i)
+                else:
+                    i += 1
                 continue
         raise ProviderError(
             f"All providers failed ({', '.join(tried)}): {last_error}",
