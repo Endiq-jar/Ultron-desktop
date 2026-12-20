@@ -3,15 +3,20 @@
 #   x86  -> 32-bit single-file  UltronCLI-x86.exe
 #   x32  -> 32-bit portable     UltronCLI-x32-portable.zip
 #
-# Runs on tags v* (creates/updates a GitHub Release with all three
-# artifacts) and on demand via workflow_dispatch.
-# Every branch push / PR is built by autobuild.yml (quality gate first).
+# Runs on every push touching the app, on tags (creates a GitHub Release),
+# and on demand via workflow_dispatch.
 
 name: Windows Build (x64 / x86 / x32)
 
 on:
   push:
+    branches: [main, "arena/**"]
     tags: ["v*"]
+    paths:
+      - "ultroncli/**"
+      - "scripts/**"
+      - "pyproject.toml"
+      - ".github/workflows/windows-build.yml"
   workflow_dispatch:
     inputs:
       arch:

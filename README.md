@@ -154,12 +154,7 @@ Details: [`docs/learning.md`](docs/learning.md) ·
 
 ## Windows autobuild (x64 · x86 · x32)
 
-Two CI workflows keep the app built automatically:
-
-| Workflow | Triggers | What it does |
-|----------|----------|--------------|
-| [**UltronCLI Auto-build**](.github/workflows/autobuild.yml) | every push, every PR, manual | quality gate (compile all modules + full offline test suite + UI assets + secret scan) → PyInstaller build of **all three targets** → artifact upload (30-day retention) |
-| [**Windows Build**](.github/workflows/windows-build.yml) | tags `v*`, manual | builds all three targets and attaches them to a GitHub Release |
+CI workflow: [`.github/workflows/windows-build.yml`](.github/workflows/windows-build.yml)
 
 | Target | Python | Output |
 |--------|--------|--------|
@@ -167,8 +162,9 @@ Two CI workflows keep the app built automatically:
 | **x86** | 32-bit | `UltronCLI-x86.exe` (single file) |
 | **x32** | 32-bit | `UltronCLI-x32-portable.zip` (folder build + `.bat`, no unpack delay) |
 
-Manually: **Actions → UltronCLI Auto-build / Windows Build → Run
-workflow** (Windows Build lets you choose `all` / `x64` / `x86` / `x32`).
+Runs on every push touching the app, and on tags `v*` — which also creates
+a GitHub Release with all three artifacts attached. Manually: **Actions →
+Windows Build → Run workflow** (choose `all` / `x64` / `x86` / `x32`).
 
 Locally: `ultroncli build --arch all` (needs `pip install pyinstaller`
 and the matching Python architecture).
