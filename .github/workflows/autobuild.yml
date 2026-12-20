@@ -1,0 +1,126 @@
+# UltronCLI auto-build - runs automatically on every push and pull request:
+#   1. quality : static compile + the full offline test suite (ubuntu)
+#   2. build   : PyInstaller artifacts for ALL three Windows targets
+#                  x64 -> UltronCLI-x64.exe        (single file)
+#                  x86 -> UltronCLI-x86.exe        (single file)
+#                  x32 -> UltronCLI-x32-portable.zip (folder build)
+#
+# Tag pushes (v*) are handled by windows-build.yml, which attaches the
+# binaries to a GitHub Release - so tags are excluded here (branches only).
+
+name: UltronCLI Auto-build
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: autobuild-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Quality & tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # stdlib-only project: no dependencies to install for tests
+      - name: Static checks (compile every module)
+        run: python -m compileall -q ultroncli scripts
+
+      - name: Run offline test suite (no network)
+        run: python -m unittest discover -s tests -v
+
+      - name: Verify UI assets are present
+        run: |
+          test -s ultroncli/server/static/index.html
+          test -s ultroncli/server/static/app.js
+          test -s ultroncli/server/static/style.css
+
+      - name: Verify no secrets are committed
+        run: |
+          # tests/ uses deliberate dummy keys to verify redaction
+          ! git grep -I -n -E "(sk-[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{30,}|gsk_[A-Za-z0-9]{20,})" \
+            -- ':!*.example' ':!docs/*' ':!README.md' ':!tests/*' || {
+            echo "::error::Possible API key found in committed files"; exit 1; }
+          test ! -f UData/config.json || {
+            echo "::error::UData/config.json must never be committed"; exit 1; }
+
+  build:
+    name: Build ${{ matrix.arch }}
+    needs: quality
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            python-arch: x64
+            mode: onefile
+          - arch: x86
+            python-arch: x86
+            mode: onefile
+          - arch: x32
+            python-arch: x86   # 32-bit Python, portable folder build
+            mode: onedir
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python (${{ matrix.python-arch }})
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: ${{ matrix.python-arch }}
+          cache: pip
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller
+
+      - name: Sanity check interpreter architecture
+        run: python -c "import struct,sys; print(struct.calcsize('P')*8, sys.version)"
+
+      - name: Build UltronCLI-${{ matrix.arch }}
+        shell: bash
+        run: |
+          if [ "${{ matrix.mode }}" = "onefile" ]; then
+            python scripts/build_windows.py --arch ${{ matrix.arch }} --onefile
+          else
+            python scripts/build_windows.py --arch ${{ matrix.arch }} --onedir
+          fi
+
+      # real smoke test - the exe must actually run (exit code enforced)
+      - name: Smoke test the artifact
+        shell: bash
+        run: |
+          if [ "${{ matrix.arch }}" = "x32" ]; then
+            cd dist && unzip -q UltronCLI-x32-portable.zip -d smoke && cd smoke
+            ./UltronCLI-x32-portable.exe status
+          else
+            ./dist/UltronCLI-${{ matrix.arch }}.exe status
+          fi
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UltronCLI-${{ matrix.arch }}
+          path: |
+            dist/UltronCLI-${{ matrix.arch }}.exe
+            dist/UltronCLI-${{ matrix.arch }}-portable.zip
+          if-no-files-found: error
+          retention-days: 30
