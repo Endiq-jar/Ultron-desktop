@@ -39,12 +39,15 @@ jobs:
           - arch: x64
             python-arch: x64
             mode: onefile
+            artifact: UltronCLI-x64
           - arch: x86
             python-arch: x86
             mode: onefile
+            artifact: UltronCLI-x86
           - arch: x32
             python-arch: x86   # 32-bit Python, portable folder build
             mode: onedir
+            artifact: UltronCLI-xdev
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -87,7 +90,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: UltronCLI-${{ matrix.arch }}
+          name: ${{ matrix.artifact }}
           path: |
             dist/UltronCLI-${{ matrix.arch }}.exe
             dist/UltronCLI-${{ matrix.arch }}-portable.zip
