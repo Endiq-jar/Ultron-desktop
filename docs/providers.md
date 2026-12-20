@@ -54,6 +54,13 @@ alternative, fallback → openrouter
   switches to a paid model when `prefer_free_models` is on. Every
   model switch streams a `model_failover` event so the UI shows
   exactly which models were tried.
+- **Full model lists** (`POST /api/providers/models/refresh`, UI
+  button "↻ Refresh model list"): pulls the provider's complete live
+  `/models` list on demand; the same fetch runs automatically at
+  server start and after every API-key save, and the Providers page
+  lists every known model as chips (the cascade walks them in order).
+  Stale `fallback_order` values saved by older builds are migrated on
+  load to the current chain.
 - **Model testing** (`POST /api/providers/models/test`, UI button
   "Test all models"): refreshes the provider's live `/models` list,
   then sends a tiny prompt to each model (20 per run by default),
@@ -87,6 +94,7 @@ failover / free-model toggles, budget, parallel options, health table
 |--------|------|------|---------|
 | GET | `/api/providers` | — | status payload: providers, routing, security |
 | POST | `/api/providers/models/test` | `{name, limit?}` | ping every model of a provider, rank results |
+| POST | `/api/providers/models/refresh` | `{name}` | pull the provider's complete live `/models` list |
 | POST | `/api/providers/test` | `{name}` | live health check of one provider |
 | POST | `/api/providers/config` | `{name, api_key?, model?, base_url?, default?, clear_key?}` | save one provider (key encrypted when `cryptography` present) |
 | POST | `/api/routing/config` | routing fields | update routing prefs |

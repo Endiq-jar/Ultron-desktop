@@ -151,6 +151,19 @@ class UltronHandler(BaseHTTPRequestHandler):
                 from ultroncli.ai.manager import get_manager
                 return self._json(get_manager(refresh=True).test_provider(
                     str(data.get("name") or data.get("provider") or "")))
+            if path == "/api/providers/models/refresh":
+                data = self._read_json()
+                from ultroncli.ai.manager import get_manager
+                mgr = get_manager(refresh=True)
+                name = str(data.get("name") or data.get("provider") or "")
+                try:
+                    count = mgr.refresh_provider_models(name)
+                except Exception as e:
+                    return self._json({"ok": False, "error": str(e)})
+                return self._json({"ok": True, "provider": name,
+                                   "count": count,
+                                   "models": list(
+                                       mgr.registry.known_models(name))})
             if path == "/api/providers/models/test":
                 data = self._read_json()
                 from ultroncli.ai.manager import get_manager
@@ -311,6 +324,23 @@ def _providers_status() -> Dict[str, Any]:
     return out
 
 
+def _kick_model_refresh() -> None:
+    """Pull every configured provider's full model list in the
+    background (after a key/model save) so the UI and conversations
+    see ALL models, not just the static catalog."""
+    if os.environ.get("ULTRON_MOCK"):
+        return
+
+    def _bg() -> None:
+        try:
+            from ultroncli.ai.manager import get_manager
+            get_manager().refresh_all_models()
+        except Exception:
+            pass
+
+    threading.Thread(target=_bg, daemon=True).start()
+
+
 def _save_provider_config(data: Dict[str, Any]) -> Dict[str, Any]:
     """Update one provider's key/model/base_url/default + refresh manager."""
     name = str(data.get("name", ""))
@@ -328,6 +358,7 @@ def _save_provider_config(data: Dict[str, Any]) -> Dict[str, Any]:
     save_config(cfg)
     from ultroncli.ai.manager import get_manager
     get_manager(refresh=True)
+    _kick_model_refresh()
     return {"ok": True, "config": masked_config(cfg),
             "message": f"{name} updated"}
 
@@ -541,14 +572,7 @@ def serve_forever(host: Optional[str] = None, port: Optional[int] = None,
                     "force_browser": force_browser}).start()
     # pull every configured provider's FULL model list in the
     # background so conversations can use all models immediately
-    if not os.environ.get("ULTRON_MOCK"):
-        def _refresh_models_bg() -> None:
-            try:
-                from ultroncli.ai.manager import get_manager
-                get_manager().refresh_all_models()
-            except Exception:
-                pass
-        threading.Thread(target=_refresh_models_bg, daemon=True).start()
+    _kick_model_refresh()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

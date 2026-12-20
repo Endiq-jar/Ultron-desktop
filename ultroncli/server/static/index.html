@@ -122,6 +122,11 @@
           <input type="text" id="prov-model" list="prov-model-list" placeholder="model id">
           <datalist id="prov-model-list"></datalist>
         </label>
+        <div class="row">
+          <button id="prov-refresh-models" class="ghost" title="Pull the provider's complete model list">&#8635; Refresh model list</button>
+          <span id="prov-models-count" class="muted"></span>
+        </div>
+        <div id="prov-models-all"></div>
         <label>Base URL <span class="muted">(advanced / self-hosted NIM)</span>
           <input type="text" id="prov-base" placeholder="https://...">
         </label>

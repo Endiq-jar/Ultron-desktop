@@ -258,6 +258,23 @@ def load_config() -> Dict[str, Any]:
                 cfg = _deep_merge(cfg, json.load(fh))
         except Exception:
             pass
+    # migrate stale SAVED cascade orders: any config written by an
+    # older build keeps its old fallback_order forever (saved values
+    # override these defaults) - upgrade the known old chains to the
+    # current one: gemini -> groq -> openrouter -> nvidia -> arena
+    routing = cfg.get("routing")
+    if isinstance(routing, dict):
+        saved_order = tuple(routing.get("fallback_order") or ())
+        if saved_order in (
+            ("openrouter", "gemini"),
+            ("gemini", "nvidia", "groq", "openrouter", "arena"),
+        ):
+            routing["fallback_order"] = list(
+                DEFAULTS["routing"]["fallback_order"])
+            # those builds also saved the old 3-provider cap, which
+            # would never reach nvidia/arena in the new chain
+            if int(routing.get("max_failover_attempts") or 0) < 5:
+                routing["max_failover_attempts"] = 5
     # environment key fallbacks
     for env, (prov, field) in ENV_KEY_MAP.items():
         val = os.environ.get(env, "")

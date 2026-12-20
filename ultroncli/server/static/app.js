@@ -701,10 +701,38 @@ function selectProvider(name, keepMsg) {
     : "paste API key…";
   $("#prov-model").value = p.model || "";
   $("#prov-base").value = p.base_url || "";
+  const models = p.models || [];
   const dl = $("#prov-model-list");
-  dl.innerHTML = (p.models || []).map(m =>
+  dl.innerHTML = models.map(m =>
     `<option value="${escapeHtml(m)}">`).join("");
+  $("#prov-models-count").textContent =
+    models.length ? `${models.length} model(s) known` : "";
+  $("#prov-models-all").innerHTML = models.length
+    ? `<div class="muted" style="margin-top:4px">All models ` +
+      `(used by the cascade in this order after your configured one):</div>` +
+      `<div style="max-height:130px;overflow:auto;line-height:2">` +
+      models.map(m => `<span class="badge-pill" style="margin:2px">` +
+        `${escapeHtml(m)}</span>`).join("") + `</div>`
+    : `<div class="muted" style="margin-top:4px">No model list yet — ` +
+      `click &#8635; Refresh model list.</div>`;
   if (!keepMsg) $("#prov-msg").textContent = "";
+}
+
+async function refreshModelList() {
+  const name = provSelected || provState?.active;
+  if (!name) return;
+  $("#prov-models-count").textContent = "refreshing…";
+  try {
+    const d = await api("/api/providers/models/refresh",
+      { method: "POST", body: { name } });
+    if (!d.ok) throw new Error(d.error || "refresh failed");
+    provState = await api("/api/providers");
+    selectProvider(name, true);
+    $("#prov-models-count").textContent =
+      `${d.count} model(s) loaded — showing all`;
+  } catch (e) {
+    $("#prov-models-count").textContent = "✗ " + e.message;
+  }
 }
 
 async function saveProviderCfg() {
@@ -920,6 +948,7 @@ function wire() {
   $("#prov-save").onclick = saveProviderCfg;
   $("#prov-test").onclick = testProviderCfg;
   $("#prov-test-models").onclick = testModels;
+  $("#prov-refresh-models").onclick = refreshModelList;
   $("#prov-default").onclick = setDefaultProvider;
   $("#rt-save").onclick = saveRouting;
   // PC Control page

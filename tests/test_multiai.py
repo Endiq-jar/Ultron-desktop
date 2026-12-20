@@ -499,6 +499,52 @@ class TestFailover(FakeAPIServer):
         self.assertEqual(d2["tested"], 1)
         self.assertEqual(d2["results"][0]["model"], "fake-model-2")
 
+    def test_refresh_single_provider_models(self):
+        mgr = self._manager(("alpha",))
+        n = mgr.refresh_provider_models("alpha")
+        self.assertEqual(n, 2)          # fake /models serves both
+        self.assertIn("fake-model-2", mgr.registry.known_models("alpha"))
+
+    def test_stale_saved_fallback_order_is_migrated(self):
+        # configs written by older builds keep their old cascade forever
+        # (saved values override defaults) - load_config must upgrade
+        # the known stale chains to gemini -> groq -> openrouter ->
+        # nvidia -> arena, and lift the old 3-provider cap so the full
+        # chain is actually walkable
+        import json as _json
+        from pathlib import Path
+        from ultroncli import config as cfgmod
+        cpath = Path(_TMP) / "config.json"
+        expect = ["gemini", "groq", "openrouter", "nvidia", "arena"]
+        for stale in (["openrouter", "gemini"],
+                      ["gemini", "nvidia", "groq", "openrouter", "arena"]):
+            try:
+                cpath.write_text(_json.dumps(
+                    {"routing": {"fallback_order": stale,
+                                 "max_failover_attempts": 3}}))
+                cfgmod.invalidate_cache()
+                cfg = cfgmod.load_config()
+                self.assertEqual(cfg["routing"]["fallback_order"], expect)
+                self.assertEqual(cfg["routing"]["max_failover_attempts"], 5)
+            finally:
+                if cpath.exists():
+                    cpath.unlink()
+                cfgmod.invalidate_cache()
+        # a CURRENT chain is left alone (user choice is respected)
+        try:
+            cpath.write_text(_json.dumps(
+                {"routing": {"fallback_order": ["arena", "gemini"],
+                             "max_failover_attempts": 2}}))
+            cfgmod.invalidate_cache()
+            cfg = cfgmod.load_config()
+            self.assertEqual(cfg["routing"]["fallback_order"],
+                             ["arena", "gemini"])
+            self.assertEqual(cfg["routing"]["max_failover_attempts"], 2)
+        finally:
+            if cpath.exists():
+                cpath.unlink()
+            cfgmod.invalidate_cache()
+
     def test_complete_failover_json_validation(self):
         STATE.mode = "invalid"   # alpha returns HTML -> invalid output
         mgr = self._manager(("alpha", "beta"), dead=("beta",))

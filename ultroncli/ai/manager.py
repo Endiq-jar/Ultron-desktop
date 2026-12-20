@@ -334,20 +334,28 @@ class AIProviderManager:
             return {"ok": False, "message": str(e), "status": e.status}
 
 
+    def refresh_provider_models(self, name: str) -> int:
+        """Pull ONE provider's full live /models list into the
+        registry. Returns how many chat models were found."""
+        if name == "mock":
+            return len(self.registry.known_models(name))
+        pcfg = (self.cfg.get("providers") or {}).get(name) or {}
+        if not pcfg.get("api_key"):
+            return len(self.registry.known_models(name))
+        p = self.get(name)
+        models = p.list_models(timeout=15)
+        if models:
+            self.registry.refresh(name, models)
+        return len(self.registry.known_models(name))
+
     def refresh_all_models(self) -> Dict[str, int]:
         """Fetch every configured provider's live /models list (best
         effort) so conversations can use the provider's FULL model
         pool from the first message - not just the static catalog."""
         out: Dict[str, int] = {}
-        for name, pcfg in (self.cfg.get("providers") or {}).items():
-            if name == "mock" or not (pcfg or {}).get("api_key"):
-                continue
+        for name in list((self.cfg.get("providers") or {}).keys()):
             try:
-                p = self.get(name)
-                models = p.list_models(timeout=12)
-                if models:
-                    self.registry.refresh(name, models)
-                    out[name] = len(models)
+                out[name] = self.refresh_provider_models(name)
             except Exception:
                 continue
         return out
