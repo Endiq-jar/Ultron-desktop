@@ -112,25 +112,25 @@ DEFAULTS: Dict[str, Any] = {
             "label": "Google Gemini",
             "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
             "api_key": "",
-            "model": "gemini-2.5-flash",
+            "model": "gemini-3.8-flash",
         },
         "groq": {
             "label": "Groq",
             "base_url": "https://api.groq.com/openai/v1",
             "api_key": "",
-            "model": "llama-3.3-70b-versatile",
+            "model": "openai/gpt-oss-120b",
         },
         "openrouter": {
             "label": "OpenRouter",
             "base_url": "https://openrouter.ai/api/v1",
             "api_key": "",
-            "model": "meta-llama/llama-3.3-70b-instruct:free",
+            "model": "z-ai/glm-5.3:free",
         },
         "nvidia": {
             "label": "NVIDIA NIM",
             "base_url": "https://integrate.api.nvidia.com/v1",
             "api_key": "",
-            "model": "nvidia/llama-3.3-nemotron-super-49b-v1",
+            "model": "deepseek-ai/deepseek-v4.1-flash",
         },
         "arena": {
             "label": "Arena AI",
@@ -152,7 +152,7 @@ DEFAULTS: Dict[str, Any] = {
                                       # task = per-task-type preferences
         "auto_failover": True,        # switch provider on error/timeout
         "max_failover_attempts": 5,   # distinct providers per request
-        "max_models_per_provider": 6, # try every model before switching
+        "max_models_per_provider": 0, # 0 = every model before switching
         "timeout_seconds": 90,
         "prefer_free_models": True,   # OpenRouter free models only when auto
         "daily_token_budget": 500000, # cost protection (0 = unlimited)

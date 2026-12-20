@@ -151,6 +151,12 @@ class UltronHandler(BaseHTTPRequestHandler):
                 from ultroncli.ai.manager import get_manager
                 return self._json(get_manager(refresh=True).test_provider(
                     str(data.get("name") or data.get("provider") or "")))
+            if path == "/api/providers/models/test":
+                data = self._read_json()
+                from ultroncli.ai.manager import get_manager
+                return self._json(get_manager(refresh=True).test_models(
+                    str(data.get("name") or data.get("provider") or ""),
+                    limit=int(data.get("limit") or 0)))
             if path == "/api/providers/config":
                 return self._json(_save_provider_config(self._read_json()))
             if path == "/api/routing/config":

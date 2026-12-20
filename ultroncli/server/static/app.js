@@ -411,6 +411,11 @@ async function sendMessage() {
         addToolLine(shell.toolsBox, "ai_failover", {}, false,
           `${ev.from} → ${ev.to}: ${ev.reason}`);
         break;
+      case "model_failover":
+        addToolLine(shell.toolsBox, "ai_model_failover", {}, false,
+          `${ev.provider}: model ${ev.from_model ?? "default"} → ` +
+          `${ev.to_model ?? "default"}: ${ev.reason}`);
+        break;
       case "error":
         cursor.remove();
         if (!acc) appendMarkdown(shell.bubble, `**Error:** ${ev.message}`);
@@ -640,12 +645,14 @@ function renderProviders() {
   $("#rt-free").checked = !!r.prefer_free_models;
   $("#rt-parallel").checked = !!r.parallel_enabled;
   $("#rt-attempts").value = r.max_failover_attempts ?? 5;
+  $("#rt-models").value = r.max_models_per_provider ?? 0;
   $("#rt-budget").value = r.daily_token_budget ?? 0;
   $("#rt-chain").textContent = (r.fallback_order || []).length
     ? `Cascade: ${r.fallback_order.join(" → ")} — every model of a provider ` +
       `is tried before switching` +
       (r.max_models_per_provider
-        ? ` (up to ${r.max_models_per_provider} models each)` : "")
+        ? ` (up to ${r.max_models_per_provider} models each)`
+        : " (all models)")
     : "";
 
   // health table
@@ -731,6 +738,42 @@ async function setDefaultProvider() {
   renderProviders();
 }
 
+async function testModels() {
+  const name = provSelected || provState?.active;
+  if (!name) return;
+  const msg = $("#prov-models-msg");
+  const box = $("#prov-model-results");
+  msg.textContent = "testing every model with a tiny real request…";
+  box.innerHTML = "";
+  try {
+    const d = await api("/api/providers/models/test",
+      { method: "POST", body: { name } });
+    msg.textContent = d.message || (d.ok ? "✓ done" : "✗ failed");
+    const byModel = {};
+    for (const r of d.results || []) byModel[r.model] = r;
+    const sorted = (d.ranked || []).map(m => byModel[m]).filter(Boolean);
+    box.innerHTML = sorted.length
+      ? `<table><tr><th>#</th><th>Model</th><th>Result</th><th>Latency</th>` +
+        `<th>Detail</th></tr>` +
+        sorted.map((r, i) => `<tr><td>${i + 1}</td>` +
+          `<td>${escapeHtml(r.model)}</td>` +
+          `<td class="${r.ok ? "hok" : "hbad"}">${r.ok ? "✓ ok" : "✗ fail"}</td>` +
+          `<td>${r.latency_ms ?? "–"} ms</td>` +
+          `<td>${escapeHtml(r.ok ? (r.reply || "") : (r.error || ""))}</td></tr>`).join("") +
+        `</table>` +
+        (d.truncated
+          ? `<div class="muted">tested ${d.tested} of ${d.total} known ` +
+            `models — best performers are tried first from now on</div>`
+          : `<div class="muted">best performers are tried first from now on</div>`)
+      : "";
+    // refresh model datalists from the refreshed registry
+    provState = await api("/api/providers");
+    selectProvider(name, true);
+  } catch (e) {
+    msg.textContent = "✗ " + e.message;
+  }
+}
+
 async function saveRouting() {
   const body = {
     enabled: $("#rt-enabled").checked,
@@ -738,6 +781,7 @@ async function saveRouting() {
     prefer_free_models: $("#rt-free").checked,
     parallel_enabled: $("#rt-parallel").checked,
     max_failover_attempts: parseInt($("#rt-attempts").value) || 5,
+    max_models_per_provider: parseInt($("#rt-models").value) || 0,
     daily_token_budget: parseInt($("#rt-budget").value) || 0,
   };
   try {
@@ -872,6 +916,7 @@ function wire() {
   $("#btn-providers").onclick = openProviders;
   $("#prov-save").onclick = saveProviderCfg;
   $("#prov-test").onclick = testProviderCfg;
+  $("#prov-test-models").onclick = testModels;
   $("#prov-default").onclick = setDefaultProvider;
   $("#rt-save").onclick = saveRouting;
   // PC Control page

@@ -131,6 +131,11 @@
           <button id="prov-save" class="primary">Save provider</button>
           <span id="prov-msg" class="muted"></span>
         </div>
+        <div class="row">
+          <button id="prov-test-models" class="ghost">Test all models</button>
+          <span id="prov-models-msg" class="muted"></span>
+        </div>
+        <div id="prov-model-results"></div>
       </div>
 
       <h3>Intelligent routing</h3>
@@ -145,6 +150,8 @@
       <div class="row">
         <label class="inline">Failover attempts
           <input type="number" id="rt-attempts" min="1" max="5" style="width:70px"></label>
+        <label class="inline">Models per provider (0 = all)
+          <input type="number" id="rt-models" min="0" max="1000" style="width:70px"></label>
         <label class="inline">Daily token budget (0 = unlimited)
           <input type="number" id="rt-budget" min="0" step="10000" style="width:120px"></label>
         <button id="rt-save" class="ghost">Save routing</button>

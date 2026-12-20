@@ -32,6 +32,7 @@ class _FakeState:
                        {"id": "fake-model-2", "owned_by": "test"}]
         self.fail_models = set()       # these model ids return 404
         self.fail_auth = set()         # provider tags whose key is rejected
+        self.fail_credit = set()       # provider tags with no credits
         self.chunked = True
 
 
@@ -72,6 +73,11 @@ class _FakeHandler(BaseHTTPRequestHandler):
                 "message": f"model not found: "
                            f"{STATE.requests[-1].get('model')}"}}).encode()
             status = 404
+        elif STATE.fail_credit and tag in STATE.fail_credit:
+            body = json.dumps({"error": {
+                "message": "Insufficient credits. This account never "
+                           "purchased credits."}}).encode()
+            status = 402
         elif STATE.mode == "error500":
             body = json.dumps({"error": {"message": "internal boom"}}).encode()
             status = 500
@@ -175,6 +181,7 @@ class FakeAPIServer(unittest.TestCase):
         # reset fake failure injection for every test
         STATE.fail_models = set()
         STATE.fail_auth = set()
+        STATE.fail_credit = set()
 
     # ----------------------------------------------------------- helpers
     def _base(self, tag: str) -> str:
@@ -373,17 +380,23 @@ class TestFailover(FakeAPIServer):
         mgr.registry.refresh("alpha", [{"id": "fake-model-1"},
                                        {"id": "fake-model-2"}])
         STATE.mode = "ok"
-        STATE.fail_models = {"fake-model-2"}
+        STATE.fail_models = {"fake-model-1"}
         events = list(mgr.stream([{"role": "user", "content": "hi"}],
                                  provider=""))
         types = [e["type"] for e in events]
         self.assertIn("end", types)
         self.assertNotIn("failover", types)      # stayed on alpha
+        # the model switch is visible to the user
+        mf = [e for e in events if e["type"] == "model_failover"]
+        self.assertTrue(mf, types)
+        self.assertEqual(mf[0]["provider"], "alpha")
+        self.assertEqual(mf[0]["from_model"], "fake-model-1")
+        self.assertEqual(mf[0]["to_model"], "fake-model-2")
         end = [e for e in events if e["type"] == "end"][0]
         self.assertEqual(end["provider"], "alpha")
         tried_models = [r.get("model") for r in STATE.requests]
-        # model-2 failed -> the SAME provider's model-1 served the request
-        self.assertEqual(tried_models, ["fake-model-2", "fake-model-1"])
+        # model-1 failed -> the SAME provider's model-2 served the request
+        self.assertEqual(tried_models, ["fake-model-1", "fake-model-2"])
 
     def test_auth_error_skips_provider_models(self):
         # provider-wide 401: only ONE model of alpha is tried, then
@@ -399,6 +412,62 @@ class TestFailover(FakeAPIServer):
         self.assertEqual(end[0]["provider"], "beta")
         # alpha posted ONCE (not once per model) + beta once
         self.assertEqual(len(STATE.requests), 2)
+
+    def test_credit402_skips_provider(self):
+        # no credits = account-level -> one attempt, then next provider
+        mgr = self._manager(("alpha", "beta"))
+        mgr.registry.refresh("alpha", [{"id": "fake-model-1"},
+                                       {"id": "fake-model-2"}])
+        STATE.fail_credit = {"alpha"}
+        events = list(mgr.stream([{"role": "user", "content": "hi"}],
+                                 provider=""))
+        end = [e for e in events if e["type"] == "end"]
+        self.assertTrue(end, [e for e in events if e["type"] == "error"])
+        self.assertEqual(end[0]["provider"], "beta")
+        self.assertEqual(len(STATE.requests), 2)   # alpha once + beta once
+
+    def test_every_provider_starts_with_its_configured_model(self):
+        # non-lead providers must try THEIR configured model first,
+        # not some catalog guess
+        mgr = self._manager(("alpha", "beta"), dead=("alpha",))
+        mgr.cfg["providers"]["beta"]["model"] = "my-beta-model"
+        STATE.mode = "ok"
+        events = list(mgr.stream([{"role": "user", "content": "hi"}],
+                                 provider=""))
+        self.assertTrue([e for e in events if e["type"] == "end"],
+                        [e for e in events if e["type"] == "error"])
+        # alpha (lead) is dead -> beta served with beta's own model
+        self.assertEqual(STATE.requests[-1]["model"], "my-beta-model")
+
+    def test_provider_sends_user_agent(self):
+        # Cloudflare 1010 blocks urllib's default Python UA
+        from ultroncli.ai.base import OpenAICompatProvider
+
+        class P(OpenAICompatProvider):
+            name = "p"
+            label = "P"
+            default_model = "m"
+
+        h = P(api_key="k", base_url="http://x").headers()
+        self.assertIn("User-Agent", h)
+        self.assertIn("UltronCLI", h["User-Agent"])
+
+    def test_model_sweep_ranks_models(self):
+        mgr = self._manager(("alpha",))
+        mgr.registry.refresh("alpha", [{"id": "fake-model-1"},
+                                       {"id": "fake-model-2"}])
+        STATE.mode = "ok"
+        d = mgr.test_models("alpha")
+        self.assertTrue(d["ok"], d)
+        self.assertGreaterEqual(d["tested"], 2)
+        self.assertEqual(len(d["ranked"]), d["tested"])
+        self.assertEqual(d["ranked"][0], "fake-model-1")  # configured first
+        sc = mgr.registry.scores("alpha")
+        self.assertIn("fake-model-1", sc)
+        self.assertTrue(sc["fake-model-1"]["ok"])
+        # ranked (tested) models are now preferred by the selector
+        self.assertEqual(
+            mgr.registry.rank_models("alpha", "tools")[0], "fake-model-1")
 
     def test_complete_failover_json_validation(self):
         STATE.mode = "invalid"   # alpha returns HTML -> invalid output

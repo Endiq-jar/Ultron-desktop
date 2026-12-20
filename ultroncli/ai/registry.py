@@ -17,34 +17,48 @@ from ultroncli.config import read_json, udata_path, write_json
 # Known capabilities of default models (verified against provider docs;
 # refined at runtime by list_models() results where providers expose none).
 _STATIC: Dict[str, Dict[str, set]] = {
+    # catalogs verified against provider docs on 2026-12-19; retired
+    # ids (gemini-2.5-*, llama-3.3-70b-versatile, qwen2.5-coder, ...)
+    # are removed because they 404/410 and waste failover attempts
     "gemini": {
-        "gemini-2.5-flash": {"tools", "vision", "stream"},
-        "gemini-2.5-pro": {"tools", "vision", "stream"},
-        "gemini-2.0-flash": {"tools", "vision", "stream"},
+        "gemini-3.8-flash": {"tools", "vision", "stream"},
+        "gemini-4-hydrogen": {"tools", "vision", "stream"},
+        "gemini-3.5-flash-lite": {"tools", "vision", "stream"},
+        "gemini-3.1-flash-lite": {"tools", "vision", "stream"},
+        "gemini-3.1-pro-preview": {"tools", "vision", "stream"},
+        "gemini-3-flash-preview": {"tools", "vision", "stream"},
     },
     "groq": {
-        "llama-3.3-70b-versatile": {"tools", "stream"},
-        "llama-3.1-8b-instant": {"tools", "stream"},
-        "qwen-2.5-32b": {"tools", "stream"},
+        "openai/gpt-oss-120b": {"tools", "stream"},
+        "openai/gpt-oss-20b": {"tools", "stream"},
+        "qwen/qwen3.8-27b": {"tools", "stream"},
         "whisper-large-v3": {"transcribe"},
         "whisper-large-v3-turbo": {"transcribe"},
-        "distil-whisper-large-v3-en": {"transcribe"},
     },
     "openrouter": {
-        "meta-llama/llama-3.3-70b-instruct:free": {"tools", "stream", "free"},
-        "google/gemini-2.0-flash-exp:free": {"tools", "vision", "stream", "free"},
-        "deepseek/deepseek-chat-v3-0324:free": {"tools", "stream", "free"},
-        "openrouter/auto": {"tools", "stream"},
+        "z-ai/glm-5.3:free": {"tools", "stream", "free"},
+        "openrouter/free": {"tools", "stream", "free"},
+        "google/gemma-4-31b-it:free": {"tools", "vision", "stream", "free"},
+        "google/gemma-4-26b-a4b-it:free": {"tools", "vision", "stream", "free"},
+        "nvidia/nemotron-3.5-lightning:free": {"tools", "stream", "free"},
+        "nvidia/nemotron-3-ultra-550b-a55b:free": {"tools", "stream", "free"},
+        "nvidia/nemotron-3.5-super-vl:free": {"tools", "vision", "stream", "free"},
+        "recursive/flint-v1.1:free": {"tools", "stream", "free"},
+        "scaledown/toolcall:free": {"tools", "stream", "free"},
+        "liquid/lfm-3-1.7b:free": {"tools", "stream", "free"},
     },
     "nvidia": {
-        "nvidia/llama-3.3-nemotron-super-49b-v1": {"tools", "stream"},
-        "nvidia/llama-3.1-nemotron-70b-instruct": {"tools", "stream"},
-        "meta/llama-3.1-8b-instruct": {"tools", "stream"},
-        "qwen/qwen2.5-coder-32b-instruct": {"tools", "stream"},
+        "deepseek-ai/deepseek-v4.1-flash": {"tools", "stream"},
+        "deepseek-ai/deepseek-v4-pro": {"tools", "stream"},
+        "nvidia/nemotron-3-ultra-550b-a55b": {"tools", "stream"},
+        "nvidia/nemotron-3.5-lightning-30b-a3b": {"tools", "stream"},
+        "nvidia/nemotron-3.5-bolt-e4b": {"tools", "stream"},
+        "nvidia/llama-3.3-nemotron-super-49b-v1.5": {"tools", "stream"},
+        "nvidia/llama-3.1-nemotron-ultra-253b-v1": {"tools", "stream"},
+        "nvidia/nemotron-3-nano-30b-a3b": {"tools", "stream"},
     },
     "arena": {
         "arena-auto": {"tools", "stream", "coding"},
-        "arena-router": {"tools", "stream", "coding"},
     },
     "mock": {"mock-1": {"tools", "stream"}},
 }
@@ -63,6 +77,12 @@ class ModelCapabilityRegistry:
         if isinstance(cached, dict):
             self._live = cached.get("live", {})
             self._live_ts = cached.get("ts", {})
+        # per-model test results from "Test models" sweeps
+        self._scores: Dict[str, Dict[str, Dict[str, Any]]] = {}
+        self._score_path = udata_path("cache", "model_scores.json")
+        scored = read_json(self._score_path, None)
+        if isinstance(scored, dict):
+            self._scores = scored
 
     # ------------------------------------------------------------------ save
     def _save(self) -> None:
@@ -114,24 +134,72 @@ class ModelCapabilityRegistry:
             return (model or "").endswith(":free")
         return "free" in self.capabilities(provider, model)
 
+    # -------------------------------------------------------- test scores
+    def record_score(self, provider: str, model: str, ok: bool,
+                     latency_ms: int, error: str = "") -> None:
+        """Store one 'Test models' result (persisted to UData/cache)."""
+        per = self._scores.setdefault(provider, {})
+        per[model] = {"ok": bool(ok), "latency_ms": int(latency_ms),
+                      "error": (error or "")[:200], "ts": time.time()}
+        try:
+            write_json(self._score_path, self._scores)
+        except Exception:
+            pass
+
+    def scores(self, provider: str) -> Dict[str, Dict[str, Any]]:
+        return dict(self._scores.get(provider, {}))
+
+    # ------------------------------------------------------------- ranking
+    def rank_models(self, provider: str, capability: str = "",
+                    prefer_free: bool = False) -> List[str]:
+        """All known models of a provider, best-first.
+
+        Order: tested-OK models (fastest first), then untested (free
+        models first when prefer_free), then models that failed their
+        last test. Capability-filtered (e.g. whisper is dropped for
+        chat); if the filter would drop everything, the unfiltered list
+        is returned instead.
+        """
+        known = self.known_models(provider)
+        usable = []
+        for m in known:
+            caps = self.capabilities(provider, m)
+            if capability and caps:
+                if capability == "tools" and caps.isdisjoint(
+                        {"tools", "stream"}):
+                    continue
+                if capability != "tools" and capability not in caps:
+                    continue
+            usable.append(m)
+        if not usable:
+            usable = known
+        sc = self._scores.get(provider, {})
+
+        def _key(m: str):
+            s = sc.get(m)
+            if s and s.get("ok"):
+                bucket = 0              # tested, working: fastest first
+            elif not s:
+                bucket = 1              # never tested
+            else:
+                bucket = 2              # failed its last test: last
+            caps = self.capabilities(provider, m)
+            free = 0 if ("free" in caps or m == "openrouter/free") else 1
+            lat = int(s.get("latency_ms", 0)) if s else 0
+            # free preference only matters among untested models
+            return (bucket, free if (bucket == 1 and prefer_free) else 0,
+                    lat, m)
+
+        usable.sort(key=_key)
+        return usable
+
     def best_model(self, provider: str, capability: str = "",
                    prefer_free: bool = False) -> Optional[str]:
-        """Pick a model for a capability; free models win when asked."""
-        candidates = self.known_models(provider) or \
-            [_default_for(provider)]
-        scored = []
-        for m in candidates:
-            caps = self.capabilities(provider, m)
-            score = 0
-            if capability and capability in caps:
-                score += 10
-            if prefer_free and "free" in caps:
-                score += 5
-            if not prefer_free and "free" in caps:
-                score += 1  # free still fine when no preference
-            scored.append((score, m))
-        scored.sort(reverse=True)
-        return scored[0][1] if scored else None
+        """Pick the best model: tested winners first, free when asked."""
+        ranked = self.rank_models(provider, capability, prefer_free)
+        if ranked:
+            return ranked[0]
+        return _default_for(provider) or None
 
 
 def _default_for(provider: str) -> str:

@@ -27,7 +27,8 @@ from ultroncli.ai.validator import ResponseValidator
 # attempts = number of *distinct* providers tried before giving up
 DEFAULT_MAX_PROVIDERS = 5
 # models tried per provider before moving to the next provider
-DEFAULT_MAX_MODELS = 6
+# (0 = every model the provider knows - the list itself is the bound)
+DEFAULT_MAX_MODELS = 0
 
 # messages that mean the whole provider is unreachable/forbidden
 _PROVIDER_WIDE_PATTERNS = (
@@ -42,8 +43,8 @@ _PROVIDER_WIDE_PATTERNS = (
 
 def provider_wide_failure(status: int, message: str) -> bool:
     """True when trying this provider's other models is pointless."""
-    if status in (401, 403):
-        return True
+    if status in (401, 402, 403):
+        return True   # auth / no credits / org restriction: account-wide
     m = (message or "").lower()
     return any(pat in m for pat in _PROVIDER_WIDE_PATTERNS)
 
@@ -58,52 +59,46 @@ class FailoverManager:
         self.health = health
         self.validator = validator or ResponseValidator()
         self.max_providers = max(1, int(max_providers))
-        self.max_models_per_provider = max(1, int(max_models_per_provider))
+        # 0 = every model of the provider (the catalog list is the bound)
+        self.max_models_per_provider = max(0, int(max_models_per_provider))
 
     # ---------------------------------------------------------- sequences
+    def _primary_for(self, provider: str,
+                     model_by: Optional[Dict[str, str]]) -> Optional[str]:
+        """The user's configured model for this provider - used for
+        EVERY provider in the cascade, not just the routed lead."""
+        if model_by and model_by.get(provider):
+            return model_by[provider]
+        try:
+            pcfg = (self.manager.cfg.get("providers", {})
+                    .get(provider, {}) or {})
+            return pcfg.get("model") or None
+        except Exception:
+            return None
+
     def _model_sequence(self, provider: str, primary: Optional[str],
                         capability: str,
                         prefer_free: bool) -> List[Optional[str]]:
         """Configured model first, then every known model of this
-        provider (capability-filtered, free-first, bounded)."""
+        provider in best-first order (tested winners, free-first when
+        preferred); bounded only when max_models_per_provider > 0."""
         seq: List[Optional[str]] = []
         if primary:
             seq.append(primary)
         reg = getattr(self.manager, "registry", None)
         if reg is not None:
             try:
-                known = list(reg.known_models(provider))
+                ranked = list(reg.rank_models(provider, capability,
+                                              prefer_free))
             except Exception:
-                known = []
-            usable: List[str] = []
-            for m in known:
-                if m == primary:
-                    continue
-                try:
-                    caps = reg.capabilities(provider, m)
-                except Exception:
-                    caps = set()
-                if caps and capability:
-                    if capability == "tools" and caps.isdisjoint(
-                            {"tools", "stream"}):
-                        continue          # e.g. transcription-only models
-                    if capability != "tools" and capability not in caps:
-                        continue
-                usable.append(m)
-            if prefer_free:
-                def _free(m: str) -> int:
-                    try:
-                        return 0 if "free" in reg.capabilities(provider, m) \
-                            else 1
-                    except Exception:
-                        return 1
-                usable.sort(key=_free)
-            for m in usable:
+                ranked = []
+            for m in ranked:
                 if m not in seq:
                     seq.append(m)
         if not seq:
             seq = [None]                  # provider's own default model
-        return seq[: self.max_models_per_provider]
+        cap = self.max_models_per_provider
+        return seq[:cap] if cap and cap > 0 else seq
 
     @staticmethod
     def _next_provider(attempts: List[Tuple[str, Optional[str]]],
@@ -152,7 +147,7 @@ class FailoverManager:
         # flat (provider, model) attempt list - all models per provider
         attempts: List[Tuple[str, Optional[str]]] = []
         for p in order:
-            primary = (model_by_provider or {}).get(p)
+            primary = self._primary_for(p, model_by_provider)
             for m in self._model_sequence(p, primary, capability,
                                           prefer_free):
                 attempts.append((p, m))
@@ -227,11 +222,20 @@ class FailoverManager:
                 return
             if not buffer_ok:
                 # provider-wide failure -> skip this provider's other
-                # models; otherwise try the next model (or provider)
+                # models; otherwise try the next model of THIS provider
                 if provider_wide:
                     i = self._next_provider(attempts, i)
                 else:
-                    i += 1
+                    nxt = i + 1
+                    if nxt < len(attempts) and attempts[nxt][0] == provider:
+                        ev = {"type": "model_failover",
+                              "provider": provider,
+                              "from_model": attempts[i][1],
+                              "to_model": attempts[nxt][1],
+                              "reason": last_error[:300]}
+                        emit(ev)
+                        yield ev
+                    i = nxt
                 continue
             i += 1
 
@@ -273,7 +277,7 @@ class FailoverManager:
 
         attempts: List[Tuple[str, Optional[str]]] = []
         for p in order:
-            primary = (model_by_provider or {}).get(p)
+            primary = self._primary_for(p, model_by_provider)
             for m in self._model_sequence(p, primary, capability,
                                           prefer_free):
                 attempts.append((p, m))

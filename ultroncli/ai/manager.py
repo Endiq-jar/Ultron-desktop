@@ -48,7 +48,7 @@ class AIProviderManager:
                               .get("max_failover_attempts", 5)),
             max_models_per_provider=int(
                 self.cfg.get("routing", {})
-                .get("max_models_per_provider", 6)))
+                .get("max_models_per_provider", 0)))
         self.parallel = ParallelAIEngine(self, self.health, self.quota)
         self._instances: Dict[str, ProviderBase] = {}
 
@@ -96,7 +96,7 @@ class AIProviderManager:
         self.failover.max_providers = int(
             self.cfg.get("routing", {}).get("max_failover_attempts", 5))
         self.failover.max_models_per_provider = int(
-            self.cfg.get("routing", {}).get("max_models_per_provider", 6))
+            self.cfg.get("routing", {}).get("max_models_per_provider", 0))
 
     # --------------------------------------------------------------- route
     def route(self, task_text: str, purpose: str = "",
@@ -286,7 +286,7 @@ class AIProviderManager:
                 "max_failover_attempts": self.cfg.get("routing", {})
                     .get("max_failover_attempts", 5),
                 "max_models_per_provider": self.cfg.get("routing", {})
-                    .get("max_models_per_provider", 6),
+                    .get("max_models_per_provider", 0),
                 "strategy": self.cfg.get("routing", {})
                     .get("strategy", "cascade"),
                 "daily_token_budget": self.router.budget(),
@@ -331,6 +331,71 @@ class AIProviderManager:
         except ProviderError as e:
             self.health.record_error(name, str(e), e.status)
             return {"ok": False, "message": str(e), "status": e.status}
+
+
+    def test_models(self, name: str, limit: int = 0) -> Dict[str, Any]:
+        """Ping every known model of a provider with a tiny prompt and
+        rank them by result - explicit user action, each ping is a real
+        (small) API call. Results feed registry ranking, so routing and
+        failover start with the best-performing models."""
+        try:
+            p = self.get(name)
+        except ProviderError as e:
+            return {"ok": False, "message": str(e), "results": []}
+        if name == "mock":
+            return {"ok": True, "provider": "mock", "tested": 1, "total": 1,
+                    "message": "Mock provider has a single offline model.",
+                    "results": [{"model": "mock-1", "ok": True,
+                                 "latency_ms": 0}],
+                    "ranked": ["mock-1"]}
+        if not p.configured:
+            return {"ok": False,
+                    "message": f"No API key configured for {name}.",
+                    "results": []}
+        # refresh the full live model list first (the cascade and this
+        # sweep both work off static catalog + provider /models)
+        try:
+            models = p.list_models(timeout=15)
+            if models:
+                self.registry.refresh(name, models)
+        except ProviderError:
+            pass
+        routing = self.cfg.get("routing", {}) or {}
+        pool = self.registry.rank_models(
+            name, capability="tools",
+            prefer_free=bool(routing.get("prefer_free_models", True)))
+        configured = (self.cfg.get("providers", {})
+                      .get(name, {}) or {}).get("model")
+        if configured:
+            pool = [m for m in pool if m != configured]
+            pool.insert(0, configured)
+        total = len(pool)
+        bound = int(limit) if limit and int(limit) > 0 else 20
+        pool = pool[:bound]
+        results: List[Dict[str, Any]] = []
+        for m in pool:
+            t0 = time.time()
+            try:
+                r = p.chat([{"role": "user",
+                             "content": "Reply with exactly: pong"}],
+                           model=m, max_tokens=8, temperature=0, timeout=25)
+                lat = int((time.time() - t0) * 1000)
+                self.registry.record_score(name, m, True, lat)
+                results.append({"model": m, "ok": True, "latency_ms": lat,
+                                "reply": (r.text or "").strip()[:60]})
+            except ProviderError as e:
+                lat = int((time.time() - t0) * 1000)
+                self.registry.record_score(name, m, False, lat, str(e))
+                results.append({"model": m, "ok": False, "latency_ms": lat,
+                                "error": str(e)[:200], "status": e.status})
+        ranked = [x["model"] for x in sorted(
+            results, key=lambda x: (not x["ok"], x["latency_ms"]))]
+        okn = sum(1 for x in results if x["ok"])
+        note = f" (of {total} known)" if total > len(results) else ""
+        return {"ok": okn > 0, "provider": name, "tested": len(results),
+                "total": total, "truncated": total > len(results),
+                "results": results, "ranked": ranked,
+                "message": f"{okn}/{len(results)} model(s) replied{note}"}
 
 
 def _key_hint(key: str) -> str:

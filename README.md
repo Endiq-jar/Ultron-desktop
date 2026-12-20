@@ -39,7 +39,7 @@ things"), and
 | 🔍 | **Search & research** | Web search (DuckDuckGo → Wikipedia fallback), reads pages, writes sourced reports to `UData/research/`. |
 | 🗣️ | **Normal chat UI** | Plain, dark, fast chat UI built with vanilla HTML/CSS/JS — no frameworks, runs on a potato PC. |
 | 🔑 | **Your keys, your machine** | All five providers — paste your keys in the **Providers** page; they never leave `UData/config.json` (UI shows masks only). |
-| 🧭 | **5-provider AI router** | Gemini, Groq, OpenRouter, NVIDIA NIM and Arena AI behind one `AIProviderManager`: automatic cascade Gemini → NVIDIA NIM → Groq → OpenRouter → Arena — every model of a provider is tried before switching (opt-in `strategy = "task"` restores per-task preference routing), health monitoring, quota/token budgets, bounded failover, manual provider pinning, optional parallel compare. Never silently switches to paid models. |
+| 🧭 | **5-provider AI router** | Gemini, Groq, OpenRouter, NVIDIA NIM and Arena AI behind one `AIProviderManager`: automatic cascade Gemini → NVIDIA NIM → Groq → OpenRouter → Arena — every model of a provider is tried before switching, "Test all models" ranks each provider's models by real responses and the winners go first (opt-in `strategy = "task"` restores per-task preference routing), health monitoring, quota/token budgets, bounded failover, manual provider pinning, optional parallel compare. Never silently switches to paid models. |
 | 🖥️ | **Real PC control** | Mouse, keyboard, clipboard, screenshots, window management, app open/close/install, file CRUD + search + zip, PowerShell/CMD with a command guard, system monitoring — every action permission-checked and logged. |
 | 📋 | **Autonomous task planner** | Breaks instructions into verified steps with dependencies, risk levels, approval checkpoints, retries, progress and full history. Never claims success without verifying. |
 | 🛡️ | **3-level security** | automatic / approval-required / restricted. Level-3 actions (credentials, disabling security) are always denied; privileged ops trigger a real UAC prompt; secrets are redacted from logs; API keys can be Fernet-encrypted on disk. |
@@ -87,10 +87,10 @@ ultroncli build --arch all      # Windows: x64 + x86 + x32
 
 | Provider | Endpoint | Default model | Get a key |
 |----------|----------|---------------|-----------|
-| Google Gemini | `generativelanguage.googleapis.com/.../openai` | `gemini-2.5-flash` | [aistudio.google.com](https://aistudio.google.com/apikey) |
-| Groq | `api.groq.com/openai/v1` | `llama-3.3-70b-versatile` | [console.groq.com](https://console.groq.com/keys) |
-| OpenRouter | `openrouter.ai/api/v1` | `openrouter/auto` | [openrouter.ai](https://openrouter.ai/keys) |
-| NVIDIA NIM | `integrate.api.nvidia.com/v1` | `nvidia/llama-3.3-nemotron-super-49b-v1` | [build.nvidia.com](https://build.nvidia.com) (hosted; self-hosted endpoints supported) |
+| Google Gemini | `generativelanguage.googleapis.com/.../openai` | `gemini-3.8-flash` | [aistudio.google.com](https://aistudio.google.com/apikey) |
+| Groq | `api.groq.com/openai/v1` | `openai/gpt-oss-120b` | [console.groq.com](https://console.groq.com/keys) |
+| OpenRouter | `openrouter.ai/api/v1` | `z-ai/glm-5.3:free` | [openrouter.ai](https://openrouter.ai/keys) |
+| NVIDIA NIM | `integrate.api.nvidia.com/v1` | `deepseek-ai/deepseek-v4.1-flash` | [build.nvidia.com](https://build.nvidia.com) (hosted; self-hosted endpoints supported) |
 | Arena AI | `api.arena.ai/v1` | `arena-auto` | [platform.arena.ai](https://platform.arena.ai) |
 
 All five are OpenAI-compatible (streaming + tool calls). The built-in

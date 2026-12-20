@@ -98,7 +98,12 @@ class ProviderBase:
         return self.base_url + path
 
     def headers(self) -> Dict[str, str]:
-        h = {"Content-Type": "application/json"}
+        h = {"Content-Type": "application/json",
+             # Cloudflare 1010-bans urllib's default Python UA (Groq and
+             # Arena both sit behind it) - send a normal client signature
+             "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64; "
+                            "rv:131.0) Gecko/20100101 Firefox/131.0 "
+                            "UltronCLI/1.0")}
         if self.api_key and self.name != "mock":
             h["Authorization"] = f"Bearer {self.api_key}"
         return h

@@ -33,7 +33,7 @@ class GeminiProvider(OpenAICompatProvider):
     label = "Google Gemini"
     default_base_url = ("https://generativelanguage.googleapis.com"
                         "/v1beta/openai")
-    default_model = "gemini-2.5-flash"
+    default_model = "gemini-3.8-flash"
     capabilities = {CAP_TOOLS, CAP_STREAM, CAP_VISION}
 
 
@@ -44,7 +44,7 @@ class GroqProvider(OpenAICompatProvider):
     name = "groq"
     label = "Groq"
     default_base_url = "https://api.groq.com/openai/v1"
-    default_model = "llama-3.3-70b-versatile"
+    default_model = "openai/gpt-oss-120b"
     capabilities = {CAP_TOOLS, CAP_STREAM, CAP_TRANSCRIBE}
 
     def _payload(self, messages, tools, model, max_tokens, temperature,
@@ -70,7 +70,7 @@ class OpenRouterProvider(OpenAICompatProvider):
     name = "openrouter"
     label = "OpenRouter"
     default_base_url = "https://openrouter.ai/api/v1"
-    default_model = "meta-llama/llama-3.3-70b-instruct:free"
+    default_model = "z-ai/glm-5.3:free"
     capabilities = {CAP_TOOLS, CAP_STREAM, CAP_VISION, CAP_FREE}
 
     def headers(self) -> Dict[str, str]:
@@ -93,7 +93,7 @@ class NvidiaNimProvider(OpenAICompatProvider):
     name = "nvidia"
     label = "NVIDIA NIM"
     default_base_url = "https://integrate.api.nvidia.com/v1"
-    default_model = "nvidia/llama-3.3-nemotron-super-49b-v1"
+    default_model = "deepseek-ai/deepseek-v4.1-flash"
     capabilities = {CAP_TOOLS, CAP_STREAM, CAP_VISION}
 
     @property

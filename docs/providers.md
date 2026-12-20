@@ -6,10 +6,10 @@ router decides which one answers each request.
 
 | Provider | Role | Base URL | Default model |
 |----------|------|----------|---------------|
-| **Gemini** | primary intelligence: reasoning, planning, coding, vision, tool selection | `generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.5-flash` |
-| **Groq** | everyday low-latency chat, transcription | `api.groq.com/openai/v1` | `llama-3.3-70b-versatile` |
-| **OpenRouter** | alternative models + failover, free models preferred | `openrouter.ai/api/v1` | `meta-llama/llama-3.3-70b-instruct:free` |
-| **NVIDIA NIM** | Nemotron / specialized / vision experiments, hosted or self-hosted (no local GPU needed) | `integrate.api.nvidia.com/v1` | `nvidia/llama-3.3-nemotron-super-49b-v1` |
+| **Gemini** | primary intelligence: reasoning, planning, coding, vision, tool selection | `generativelanguage.googleapis.com/v1beta/openai` | `gemini-3.8-flash` |
+| **Groq** | everyday low-latency chat, transcription | `api.groq.com/openai/v1` | `openai/gpt-oss-120b` |
+| **OpenRouter** | alternative models + failover, free models preferred | `openrouter.ai/api/v1` | `z-ai/glm-5.3:free` |
+| **NVIDIA NIM** | Nemotron / specialized / vision experiments, hosted or self-hosted (no local GPU needed) | `integrate.api.nvidia.com/v1` | `deepseek-ai/deepseek-v4.1-flash` |
 | **Arena AI** | advanced coding, repo analysis, refactoring | `api.arena.ai/v1` | `arena-auto` |
 | *mock* | offline tests / `ULTRON_MOCK=1` | — | `mock-1` |
 
@@ -46,12 +46,20 @@ alternative, fallback → openrouter
   silently switches providers (but still tries that provider's models).
 - **Failover** (`ai/failover.py`): on HTTP 5xx, rate limit, timeout,
   invalid/empty output or quota exhaustion the router tries the next
-  model of the same provider; auth/connection failures and timeouts
-  skip straight to the next provider. The walk is bounded by
-  `routing.max_failover_attempts` (default 5 providers) ×
-  `max_models_per_provider`, never infinite retries, never drops the
-  conversation context, and never switches to a paid model when
-  `prefer_free_models` is on.
+  model of the same provider; auth (401/403), no-credits (402) and
+  connection/DNS failures skip straight to the next provider. The walk
+  is bounded by `routing.max_failover_attempts` (default 5 providers) ×
+  `max_models_per_provider` (0 = every model of the provider), never
+  infinite retries, never drops the conversation context, and never
+  switches to a paid model when `prefer_free_models` is on. Every
+  model switch streams a `model_failover` event so the UI shows
+  exactly which models were tried.
+- **Model testing** (`POST /api/providers/models/test`, UI button
+  "Test all models"): refreshes the provider's live `/models` list,
+  then sends a tiny prompt to each model (20 per run by default),
+  stores ok/latency per model in `UData/cache/model_scores.json`, and
+  returns a ranked table. Tested winners are attempted first by both
+  routing and failover — this is how "the best result" is chosen.
 - **Health & quota** (`ai/health.py`): per-provider latency, error
   counts, consecutive errors, circuit-breaker; daily token budget
   (`routing.daily_token_budget`, 0 = unlimited) and per-provider quota
@@ -78,6 +86,7 @@ failover / free-model toggles, budget, parallel options, health table
 | Method | Path | Body | Purpose |
 |--------|------|------|---------|
 | GET | `/api/providers` | — | status payload: providers, routing, security |
+| POST | `/api/providers/models/test` | `{name, limit?}` | ping every model of a provider, rank results |
 | POST | `/api/providers/test` | `{name}` | live health check of one provider |
 | POST | `/api/providers/config` | `{name, api_key?, model?, base_url?, default?, clear_key?}` | save one provider (key encrypted when `cryptography` present) |
 | POST | `/api/routing/config` | routing fields | update routing prefs |
@@ -90,7 +99,7 @@ failover / free-model toggles, budget, parallel options, health table
 "routing": {
   "enabled": true, "strategy": "cascade",  // or "task" for the table below
   "auto_failover": true, "max_failover_attempts": 5,
-  "max_models_per_provider": 6,
+  "max_models_per_provider": 0,        // 0 = every model of the provider
   "timeout_seconds": 90, "prefer_free_models": true,
   "daily_token_budget": 500000,    // 0 = unlimited
   "parallel_enabled": false, "parallel_providers": ["gemini","groq","openrouter"],
