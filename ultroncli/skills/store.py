@@ -36,6 +36,10 @@ from typing import Any, Dict, List, Optional
 
 from ultroncli.config import read_json, slugify, udata_path, write_json
 
+# skills shipped with the product (committed to the repo / bundled into
+# the exe) - fresh installs already know them, no learning required
+BUNDLED_DIR = Path(__file__).resolve().parent / "bundled"
+
 
 @dataclass
 class Skill:
@@ -101,39 +105,81 @@ def _as_int(v: Any, default: int = 0) -> int:
 
 
 class SkillStore:
-    """Load / save / index skills under UData/skills/."""
+    """Load / save / index skills under UData/skills/.
 
-    def __init__(self, folder: Optional[Path] = None):
+    Bundled skills shipped in ``ultroncli/skills/bundled/`` load
+    automatically alongside the local ones; a local file with the same
+    id overrides the bundled copy (that is how users customize or
+    retire a shipped skill without editing the install).
+    """
+
+    def __init__(self, folder: Optional[Path] = None,
+                 bundled: Optional[Path] = None):
         self.folder = folder or udata_path("skills")
+        self.bundled = Path(bundled) if bundled is not None else BUNDLED_DIR
 
     def _path(self, skill_id: str) -> Path:
         return self.folder / f"{skill_id}.md"
 
-    def load_all(self) -> List[Skill]:
+    @staticmethod
+    def _skill_from_file(p: Path) -> Optional[Skill]:
+        try:
+            raw = p.read_text(encoding="utf-8")
+            parsed = _parse_frontmatter(raw)
+            meta = parsed["meta"]
+            return Skill(
+                id=meta.get("id", p.stem),
+                name=meta.get("name", p.stem),
+                description=meta.get("description", ""),
+                trigger=meta.get("trigger", ""),
+                created=meta.get("created", ""),
+                updated=meta.get("updated", ""),
+                version=_as_int(meta.get("version"), 1),
+                uses=_as_int(meta.get("uses")),
+                successes=_as_int(meta.get("successes")),
+                tags=meta.get("tags", ""),
+                body=parsed["body"],
+                path=p,
+            )
+        except Exception:
+            return None
+
+    def _bundled_skills(self) -> List[Skill]:
         out: List[Skill] = []
-        if not self.folder.is_dir():
+        if not self.bundled.is_dir():
             return out
-        for p in sorted(self.folder.glob("*.md")):
+        for p in sorted(self.bundled.glob("*.md")):
             try:
-                raw = p.read_text(encoding="utf-8")
-                parsed = _parse_frontmatter(raw)
-                meta = parsed["meta"]
-                out.append(Skill(
-                    id=meta.get("id", p.stem),
-                    name=meta.get("name", p.stem),
-                    description=meta.get("description", ""),
-                    trigger=meta.get("trigger", ""),
-                    created=meta.get("created", ""),
-                    updated=meta.get("updated", ""),
-                    version=_as_int(meta.get("version"), 1),
-                    uses=_as_int(meta.get("uses")),
-                    successes=_as_int(meta.get("successes")),
-                    tags=meta.get("tags", ""),
-                    body=parsed["body"],
-                    path=p,
-                ))
+                # only real skill files (frontmatter first) - a README
+                # or doc in the folder must not become a skill
+                if not p.read_text(encoding="utf-8").lstrip().startswith("---"):
+                    continue
+                sk = self._skill_from_file(p)
+                if sk and sk.id:
+                    out.append(sk)
             except Exception:
                 continue
+        return out
+
+    def load_all(self) -> List[Skill]:
+        merged: Dict[str, Skill] = {}
+        order: List[str] = []
+        # bundled first, local UData files override the same id
+        for sk in self._bundled_skills() + self._scan(self.folder):
+            if sk.id not in merged:
+                order.append(sk.id)
+            merged[sk.id] = sk
+        return [merged[i] for i in order]
+
+    @classmethod
+    def _scan(cls, folder: Path) -> List[Skill]:
+        out: List[Skill] = []
+        if not folder.is_dir():
+            return out
+        for p in sorted(folder.glob("*.md")):
+            sk = cls._skill_from_file(p)
+            if sk:
+                out.append(sk)
         return out
 
     def get(self, skill_id: str) -> Optional[Skill]:
@@ -171,9 +217,19 @@ class SkillStore:
         return path
 
     def delete(self, skill_id: str) -> bool:
+        """Remove the LOCAL copy of a skill.
+
+        Only UData files are ever deleted - bundled skills ship with
+        the product (repo / read-only install dir) and a bundled-only
+        skill cannot be forgotten, only overridden by saving a local
+        file with the same id.
+        """
         sk = self.get(skill_id)
-        if sk and sk.path and sk.path.is_file():
-            sk.path.unlink()
+        if not sk:
+            return False
+        p = self._path(sk.id)
+        if p.is_file():
+            p.unlink()
             return True
         return False
 

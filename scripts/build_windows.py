@@ -74,6 +74,10 @@ def build_one(arch: str, onefile: bool) -> Path:
     configs = ROOT / "configs" / "ultroncli"
     if configs.is_dir():
         datas.append((str(configs), "configs/ultroncli"))
+    # bundle pre-learned skills so fresh installs already have them
+    bundled_skills = ROOT / "ultroncli" / "skills" / "bundled"
+    if bundled_skills.is_dir():
+        datas.append((str(bundled_skills), "ultroncli/skills/bundled"))
 
     out_name = f"UltronCLI-{arch}" + ("" if onefile else "-portable")
     cmd = [

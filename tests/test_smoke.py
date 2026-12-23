@@ -463,3 +463,72 @@ class TestDeepThinking(unittest.TestCase):
         css = (self.ROOT / "ultroncli" / "server" / "static"
                / "style.css").read_text(encoding="utf-8")
         self.assertIn(".think-box", css)
+
+
+class TestBundledSkills(unittest.TestCase):
+    """Skills shipped in the repo load automatically on every install,
+    and local UData copies override them (never the other way round)."""
+
+    ROOT = Path(__file__).resolve().parents[1]
+
+    def test_bundled_skills_shipped_and_load(self):
+        from ultroncli.skills.store import BUNDLED_DIR, SkillStore
+        self.assertTrue(BUNDLED_DIR.is_dir())
+        store = SkillStore(folder=Path(tempfile.mkdtemp()),
+                           bundled=BUNDLED_DIR)
+        skills = store.load_all()
+        ids = [s.id for s in skills]
+        self.assertIn("clean-windows-temp", ids)
+        self.assertIn("fix-no-internet", ids)
+        for s in skills:
+            self.assertTrue(s.body.strip())
+            self.assertIn("## Steps", s.body)
+            self.assertTrue(s.description)
+
+    def test_local_file_overrides_bundled(self):
+        from ultroncli.skills.store import SkillStore
+        root = Path(tempfile.mkdtemp())
+        bundled = root / "bundled"
+        local = root / "local"
+        bundled.mkdir()
+        local.mkdir()
+        (bundled / "x.md").write_text(
+            "---\nid: shared\nname: Bundled version\n"
+            "---\n\n## Steps\n1. bundled\n", encoding="utf-8")
+        (local / "x.md").write_text(
+            "---\nid: shared\nname: Local version\n"
+            "---\n\n## Steps\n1. local\n", encoding="utf-8")
+        store = SkillStore(folder=local, bundled=bundled)
+        skills = store.load_all()
+        self.assertEqual(len(skills), 1)
+        self.assertEqual(skills[0].name, "Local version")
+
+    def test_non_skill_files_are_skipped(self):
+        from ultroncli.skills.store import SkillStore
+        root = Path(tempfile.mkdtemp())
+        bundled = root / "bundled"
+        bundled.mkdir()
+        (bundled / "README.md").write_text(
+            "docs without frontmatter must not become a skill\n",
+            encoding="utf-8")
+        store = SkillStore(folder=root / "empty", bundled=bundled)
+        self.assertEqual(store.load_all(), [])
+
+    def test_forget_never_deletes_bundled_files(self):
+        from ultroncli.skills.store import SkillStore
+        root = Path(tempfile.mkdtemp())
+        bundled = root / "bundled"
+        bundled.mkdir()
+        f = bundled / "s.md"
+        f.write_text(
+            "---\nid: shipped\nname: Shipped\n---\n\n## Steps\n1. a\n",
+            encoding="utf-8")
+        store = SkillStore(folder=root / "local", bundled=bundled)
+        self.assertFalse(store.delete("shipped"))
+        self.assertTrue(f.is_file())   # repo/install file stays intact
+
+    def test_build_script_bundles_skills(self):
+        build = (self.ROOT / "scripts" / "build_windows.py").read_text(
+            encoding="utf-8")
+        self.assertIn("skills", build)
+        self.assertIn("bundled", build)

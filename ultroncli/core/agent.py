@@ -44,7 +44,7 @@ class Agent:
         self.provider_explicit = bool(provider)
         self.provider = provider or providers.active_provider_name(self.cfg)
         self.max_iter = int(self.cfg.get("agent", {}).get("max_iterations", 25))
-        self.max_tokens = int(self.cfg.get("agent", {}).get("max_tokens", 4096))
+        self.max_tokens = int(self.cfg.get("agent", {}).get("max_tokens", 8192))
 
     # -- system prompt -----------------------------------------------------
     def system_message(self) -> Dict[str, str]:
