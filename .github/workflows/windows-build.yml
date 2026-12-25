@@ -80,14 +80,7 @@ jobs:
         if: matrix.arch == 'arm64'
         shell: bash
         run: |
-          python -c "
-import platform, struct, sys
-machine = platform.machine().lower()
-print('machine:', machine, '| python:', sys.version.split()[0],
-      '| bits:', struct.calcsize('P') * 8)
-assert machine in ('arm64', 'aarch64'), 'not an ARM64 host: ' + machine
-assert struct.calcsize('P') * 8 == 64, 'need a 64-bit ARM64 interpreter'
-"
+          python -c "import platform, struct, sys; m = platform.machine().lower(); print('machine:', m, '| python:', sys.version.split()[0], '| bits:', struct.calcsize('P') * 8); assert m in ('arm64', 'aarch64'), 'not an ARM64 host: ' + m; assert struct.calcsize('P') * 8 == 64, 'need a 64-bit ARM64 interpreter'"
 
       - name: Install build dependencies
         shell: bash

@@ -328,6 +328,25 @@ class TestArm64Build(unittest.TestCase):
         self.assertIn("bundled/UltronCLI-arm64.exe", wf)
         self.assertIn("fail-fast: false", wf)
 
+    def test_workflow_yaml_is_valid(self):
+        # a broken workflow fails in 0s with no useful log, so parse it here
+        try:
+            import yaml
+        except ImportError:                      # pragma: no cover
+            self.skipTest("PyYAML not installed")
+        wf = (ROOT / ".github" / "workflows" /
+              "windows-build.yml").read_text(encoding="utf-8")
+        data = yaml.safe_load(wf)
+        self.assertIn("build", data["jobs"])
+        entries = {e["arch"]: e for e in
+                   data["jobs"]["build"]["strategy"]["matrix"]["include"]}
+        self.assertEqual(entries["arm64"]["runner"], "windows-11-arm")
+        self.assertEqual(entries["arm64"]["python-arch"], "arm64")
+        self.assertEqual(entries["x64"]["runner"], "windows-latest")
+        # every job needs a real step list, not a parsed scalar
+        for name, job in data["jobs"].items():
+            self.assertIsInstance(job.get("steps", []), list, name)
+
     def test_no_extra_workflows(self):
         workflows = sorted(p.name for p in
                            (ROOT / ".github" / "workflows").glob("*.yml"))
