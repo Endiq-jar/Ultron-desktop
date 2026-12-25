@@ -104,6 +104,41 @@ def _as_int(v: Any, default: int = 0) -> int:
         return default
 
 
+# Words that carry no signal when matching a request to a skill.
+_STOPWORDS = {
+    "the", "and", "for", "with", "you", "your", "this", "that", "these",
+    "those", "are", "was", "were", "not", "all", "any", "can", "use",
+    "used", "using", "from", "how", "why", "what", "when", "who", "get",
+    "set", "its", "has", "have", "had", "but", "out", "off", "one", "two",
+    "into", "over", "then", "than", "them", "they", "will", "would",
+    "could", "should", "about", "please", "need", "want", "make", "made",
+    "just", "like", "some", "more", "most", "very", "also", "may", "per",
+    "new", "old", "own", "our", "his", "her", "their", "there", "here",
+    "now", "see", "way", "help", "give", "tell", "let", "via", "too",
+}
+
+
+def _keywords(text: str) -> List[str]:
+    words = re.findall(r"[a-z0-9]+", (text or "").lower())
+    return [w for w in words if len(w) >= 3 and w not in _STOPWORDS]
+
+
+def _skill_score(sk: "Skill", words: List[str]) -> int:
+    """Weighted keyword hit count: name beats trigger beats description."""
+    name = sk.name.lower()
+    trigger = sk.trigger.lower()
+    desc = f"{sk.description} {sk.tags}".lower()
+    points = 0
+    for word in words:
+        if word in name:
+            points += 3
+        elif word in trigger:
+            points += 2
+        elif word in desc:
+            points += 1
+    return points
+
+
 class SkillStore:
     """Load / save / index skills under UData/skills/.
 
@@ -233,13 +268,38 @@ class SkillStore:
             return True
         return False
 
-    def index_lines(self) -> List[str]:
-        """Compact lines for the system prompt."""
+    def index_lines(self, context: str = "",
+                    limit: Optional[int] = None) -> List[str]:
+        """Compact lines for the system prompt.
+
+        An install ships 100+ skills but only a slice fits in a prompt, so
+        when ``context`` (what the user just asked) is given, the skills
+        whose name/triggers/tags/description overlap it come first. Ties
+        keep a stable name order, and without a context the order is
+        unchanged.
+        """
+        skills = self.load_all()
+        words = _keywords(context)
+        if words:
+            skills = sorted(skills,
+                            key=lambda s: (-_skill_score(s, words),
+                                           s.name.lower()))
         lines = []
-        for sk in self.load_all():
+        for sk in skills:
             trig = f" | triggers: {sk.trigger}" if sk.trigger else ""
             lines.append(f"{sk.name} (v{sk.version}, uses {sk.uses}) - {sk.description}{trig}")
-        return lines
+        return lines[:limit] if limit else lines
+
+    def search(self, query: str, limit: int = 25) -> List[Skill]:
+        """Keyword search over name, triggers, description and tags."""
+        words = _keywords(query)
+        if not words:
+            words = [w for w in re.findall(r"[a-z0-9]{2,}", (query or "").lower())]
+        if not words:
+            return []
+        ranked = sorted(((_skill_score(sk, words), sk) for sk in self.load_all()),
+                        key=lambda pair: (-pair[0], pair[1].name.lower()))
+        return [sk for points, sk in ranked if points > 0][:limit]
 
     def record_use(self, skill_id: str, success: bool) -> None:
         sk = self.get(skill_id)

@@ -23,7 +23,24 @@ they are created; this page documents the file contract and the tools.
 - To contribute learned skills to the product: generate them on a real
   install, copy the chosen `UData/skills/*.md` files into
   `ultroncli/skills/bundled/`, then commit and push - every fresh
-  install gets them with no learning step.
+  install gets them with no learning step (drop a `.zip` there and
+  extract it in place; the archive itself must not be committed).
+
+### The shipped library and how Ultron finds the right skill
+
+The repo currently ships **118 skills** (~20 KB of index text). A prompt
+cannot carry all of them, so discovery works in two layers:
+
+1. **Relevant-first index** - `SkillStore.index_lines(context)` scores
+   every skill against the current request (name beats triggers beats
+   description/tags, stop-words ignored) and the prompt shows the top
+   `learning.max_skills_in_prompt` (default 40). The same request, same
+   order - no randomness.
+2. **Search for the rest** - the prompt ends that block with
+   *"plus N more skills not listed here - call skill_list with a short
+   query"*, and `skill_list` accepts `query` to keyword-search all 118
+   (`skill_list query="pdf"` → Extract PDF Text, Images to PDF, …).
+   Reusing a skill beats improvising steps.
 
 ## Tools exposed to the model
 
@@ -31,7 +48,7 @@ they are created; this page documents the file contract and the tools.
 |------|---------|
 | `skill_save` | Persist a new skill (name, description, steps, trigger, tags) |
 | `skill_use` | Load a skill by id, follow it, bump `uses` |
-| `skill_list` | Compact index of all skills |
+| `skill_list` | Compact index of all skills; `query` searches them |
 
 ## CLI
 

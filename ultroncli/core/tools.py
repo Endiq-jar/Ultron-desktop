@@ -347,9 +347,24 @@ def _t_skill_use(a):
 
 def _t_skill_list(a):
     from ultroncli.skills.store import SkillStore
-    skills = SkillStore().load_all()
+    store = SkillStore()
+    skills = store.load_all()
     if not skills:
         return "No skills learned yet."
+    query = str((a or {}).get("query") or "").strip()
+    if query:
+        # 100+ skills ship with the app; search instead of dumping them all
+        matches = store.search(query, limit=25)
+        if not matches:
+            return (f"No skill matches '{query}'. Try a broader word "
+                    "(e.g. 'pdf', 'gaming', 'backup', 'image').")
+        shown = "\n".join(
+            f"- {s.id} | {s.name} v{s.version} (uses {s.uses}) - {s.description}"
+            for s in matches)
+        total = len(store.search(query, limit=1000))
+        if total > len(matches):
+            shown += f"\n... {total - len(matches)} more matches - narrow the query"
+        return shown
     return "\n".join(
         f"- {s.id} | {s.name} v{s.version} (uses {s.uses}) - {s.description}"
         for s in skills)
@@ -545,7 +560,10 @@ TOOLS: List[Tool] = [
     Tool("skill_use", "Load a previously learned skill and follow it.",
          _obj({"id": _s("skill id")}, ["id"]), _t_skill_use),
 
-    Tool("skill_list", "List all learned skills.", _obj({}, []), _t_skill_list),
+    Tool("skill_list",
+         "List learned/shipped skills, or search them: pass a short query "
+         "(e.g. \"pdf\", \"gaming\", \"backup\") to find the right skill.",
+         _obj({"query": _s("optional keywords to search")}, []), _t_skill_list),
 
     Tool("memory_save",
          "Persist a durable fact about this machine/user so future runs know it.",

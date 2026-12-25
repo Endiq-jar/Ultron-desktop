@@ -4,8 +4,8 @@ name: Clean Windows temp junk
 description: Reclaim disk space by clearing temp files, update caches and the recycle bin without touching user files
 trigger: slow pc, free disk space, low storage, clean temp, junk files, disk full, out of space
 created: 2026-12-19T00:00:00
-updated: 2026-12-19T00:00:00
-version: 1
+updated: 2026-12-25T19:38:05
+version: 2
 uses: 0
 successes: 0
 tags: system, windows, cleanup
@@ -23,3 +23,4 @@ tags: system, windows, cleanup
 
 ## Notes
 - If almost nothing was freed, the disk is full of something else - use file search by size before trying bigger moves.
+

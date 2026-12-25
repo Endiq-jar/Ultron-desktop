@@ -100,8 +100,15 @@ def build_system_prompt(cfg: Dict[str, Any],
         parts += ["", f"Active provider: {provider_name}."]
 
     if skills_index:
-        parts += ["", "Learned skills (call skill_use to load the full steps):"]
-        parts += [f"  - {s}" for s in skills_index[: int(learn_cfg.get("max_skills_in_prompt", 40))]]
+        cap = int(learn_cfg.get("max_skills_in_prompt", 40))
+        parts += ["", "Learned + shipped skills (call skill_use to load the full steps):"]
+        parts += [f"  - {s}" for s in skills_index[:cap]]
+        hidden = len(skills_index) - cap
+        if hidden > 0:
+            parts += [f"  ... plus {hidden} more skills not listed here - "
+                      "call skill_list with a short query (e.g. \"pdf\", "
+                      "\"gaming\", \"backup\") to find the right one before "
+                      "improvising. Reusing a skill beats inventing steps."]
     else:
         parts += ["", "Learned skills: none yet. Save your first one with skill_save."]
 

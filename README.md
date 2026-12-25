@@ -31,7 +31,7 @@ things"), and
 
 | | Feature | What it does |
 |---|---------|--------------|
-| 🧠 | **Self-learning** | Built-in learning loop: creates skills from experience, improves them during use, nudges itself to persist knowledge. Every file stored in `UData/`, sorted into folders. |
+| 🧠 | **Self-learning** | Built-in learning loop: creates skills from experience, improves them during use, nudges itself to persist knowledge. **118 skills ship in the repo** (relevance-ranked in the prompt, keyword-searchable with `skill_list query=`). Every file stored in `UData/`, sorted into folders. |
 | 🌐 | **Build websites & apps** | **TaskBolt**: describe the idea, it plans the files, writes the code, finalizes and serves a running site in minutes — not months. |
 | 🧹 | **Delete your digital footprint** | Scans data brokers & people-search sites for your data, builds a removal plan with pre-filled opt-out templates, tracks status. |
 | 🖱️ | **Browse & fill forms** | Controls a real browser (Playwright): navigate, click, fill forms, take screenshots, automate repetitive web tasks. |

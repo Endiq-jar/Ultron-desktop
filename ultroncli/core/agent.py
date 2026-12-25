@@ -34,6 +34,21 @@ def cancel_run(run_key: str) -> None:
         ev.set()
 
 
+def _last_user_text(messages: Optional[List[Dict[str, Any]]]) -> str:
+    """The most recent user message as plain text ('' when there is none)."""
+    for msg in reversed(messages or []):
+        if not isinstance(msg, dict) or msg.get("role") != "user":
+            continue
+        content = msg.get("content")
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):          # multimodal parts
+            return " ".join(
+                str(part.get("text", "")) for part in content
+                if isinstance(part, dict) and part.get("type") in (None, "text"))
+    return ""
+
+
 class Agent:
     def __init__(self, cfg: Optional[Dict[str, Any]] = None,
                  provider: Optional[str] = None):
@@ -47,10 +62,15 @@ class Agent:
         self.max_tokens = int(self.cfg.get("agent", {}).get("max_tokens", 8192))
 
     # -- system prompt -----------------------------------------------------
-    def system_message(self) -> Dict[str, str]:
+    def system_message(self,
+                       messages: Optional[List[Dict[str, Any]]] = None) -> Dict[str, str]:
         store = SkillStore()
         learn = self.cfg.get("learning", {})
-        skills_index = store.index_lines() if learn.get("enabled", True) else []
+        # 100+ skills ship with the app: put the ones that match this
+        # request first so the prompt slice holds the useful ones
+        context = _last_user_text(messages)
+        skills_index = store.index_lines(context) \
+            if learn.get("enabled", True) else []
         from ultroncli.memory import memory_digest
         mem = memory_digest(int(learn.get("max_facts_in_prompt", 25))) \
             if learn.get("enabled", True) else []
@@ -67,7 +87,7 @@ class Agent:
         learn_cfg = self.cfg.get("learning", {})
         nudged = False
 
-        history: List[Dict[str, Any]] = [self.system_message()] + list(messages)
+        history: List[Dict[str, Any]] = [self.system_message(messages)] + list(messages)
         final_text = ""
         iterations = 0
 
