@@ -6,7 +6,8 @@
   ultroncli doctor          diagnose + optional junk clean
   ultroncli skills list     show learned skills
   ultroncli config list     show settings (keys masked)
-  ultroncli build --arch ...  build Windows executables (x64/x86/x32)
+  ultroncli build --arch ...  build Windows executables
+                              (x64/x86/arm64/x32)
 """
 
 from __future__ import annotations
@@ -245,7 +246,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.set_defaults(func=cmd_config)
 
     b = sub.add_parser("build", help="build Windows executables (x64/x86/x32)")
-    b.add_argument("--arch", choices=["x64", "x86", "x32", "all"], default="x64")
+    b.add_argument("--arch",
+                   choices=["x64", "x86", "arm64", "x32", "all"],
+                   default="x64")
     b.add_argument("--onefile", dest="onefile", action="store_true", default=None)
     b.add_argument("--onedir", dest="onefile", action="store_false", default=None)
     b.set_defaults(func=cmd_build)

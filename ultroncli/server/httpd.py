@@ -14,6 +14,8 @@ Serves the chat UI (static/) and a small JSON API:
   POST   /api/upload?name=    raw body -> UData/inbox/<file>
   GET    /api/skills          learned skills
   GET    /api/builds          TaskBolt projects
+  GET    /api/mobile          LAN URLs + QR target for the phone panel
+  GET    /api/mobile/qr.svg   scannable QR code for the UI address
 """
 
 from __future__ import annotations
@@ -61,6 +63,35 @@ class UltronHandler(BaseHTTPRequestHandler):
 
     def _error(self, msg: str, code: int = 400) -> None:
         self._json({"error": msg}, code)
+
+    def _raw(self, body: bytes, ctype: str, cache: str = "no-store") -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _port(self) -> int:
+        """TCP port this request arrived on (phone URLs must include it)."""
+        host = (self.headers.get("Host") or "").strip()
+        tail = ""
+        if host.startswith("["):                 # [::1]:8787
+            tail = host.rsplit(":", 1)[-1]
+        elif host.count(":") == 1:               # 192.168.1.5:8787
+            tail = host.rsplit(":", 1)[-1]
+        if tail.isdigit():
+            return int(tail)
+        try:
+            return int(get_config().get("server", {}).get("port", 8787))
+        except Exception:
+            return 8787
+
+    def _mobile(self) -> Dict[str, Any]:
+        from ultroncli.server.mobile import mobile_info
+        bind = str(get_config().get("server", {}).get("host", "0.0.0.0"))
+        return mobile_info(self._port(), bind,
+                           self.headers.get("Host") or "")
 
     def _read_body(self) -> bytes:
         length = int(self.headers.get("Content-Length") or 0)
@@ -123,6 +154,16 @@ class UltronHandler(BaseHTTPRequestHandler):
             if path == "/api/pc/approvals":
                 from ultroncli.pc.executor import ApprovalHub
                 return self._json({"pending": ApprovalHub().pending()})
+            if path == "/api/mobile":
+                return self._json(self._mobile())
+            if path == "/api/mobile/qr.svg":
+                from ultroncli.server.mobile import qr_svg
+                info = self._mobile()
+                try:
+                    svg = qr_svg(str(info.get("qr_target") or ""))
+                except ValueError as exc:
+                    return self._error(str(exc), 400)
+                return self._raw(svg.encode("utf-8"), "image/svg+xml")
             return self._serve_static(path)
         except BrokenPipeError:
             pass
@@ -303,12 +344,14 @@ class UltronHandler(BaseHTTPRequestHandler):
         f = STATIC_DIR / rel
         if not f.is_file():
             return self._error("not found", 404)
-        ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
+        ctype = _static_ctype(f)
         body = f.read_bytes()
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-cache")
+        if rel == "sw.js":                  # allow the worker to claim "/"
+            self.send_header("Service-Worker-Allowed", "/")
         self.end_headers()
         self.wfile.write(body)
 
@@ -322,6 +365,24 @@ def _providers_status() -> Dict[str, Any]:
     out = mgr.status()
     out["security"] = security_status()
     return out
+
+
+def _print_phone_hint(port: int, bind: Optional[str]) -> None:
+    """Show the address a phone on the same Wi-Fi should open."""
+    try:
+        from ultroncli.server.mobile import mobile_info
+        info = mobile_info(port, bind or "0.0.0.0")
+    except Exception:
+        return
+    urls = info.get("urls") or []
+    if info.get("loopback_only"):
+        print("  Phone: server bound to localhost only - restart with "
+              "--host 0.0.0.0 to reach it from a phone")
+        return
+    if not urls:
+        return
+    print(f"  Phone (same Wi-Fi): {urls[0]}")
+    print("  Scan the QR in the sidebar (Phone) to open it on your phone.")
 
 
 def _kick_model_refresh() -> None:
@@ -398,6 +459,21 @@ def _pc_config(data: Dict[str, Any]) -> Dict[str, Any]:
     from ultroncli.pc.controller import get_controller
     get_controller(refresh=True)
     return {"ok": True, "pc": cfg["pc"]}
+
+
+def _static_ctype(path: Path) -> str:
+    """Content type for a static file (PWA files need exact types)."""
+    override = {
+        ".webmanifest": "application/manifest+json",
+        ".json": "application/json",
+        ".js": "text/javascript; charset=utf-8",
+        ".css": "text/css; charset=utf-8",
+        ".svg": "image/svg+xml",
+        ".html": "text/html; charset=utf-8",
+        ".png": "image/png",
+        ".ico": "image/x-icon",
+    }.get(path.suffix.lower())
+    return override or mimetypes.guess_type(str(path))[0] or "application/octet-stream"
 
 
 def os_path_safe(rel: str) -> Optional[str]:
@@ -552,6 +628,7 @@ def serve_forever(host: Optional[str] = None, port: Optional[int] = None,
     if already is not None:
         print(f"  UltronCLI is already running - chat UI at "
               f"http://localhost:{already}/")
+        _print_phone_hint(already, host)
         print(f"  UData storage: {udata_path('_').parent}")
         if open_browser:
             threading.Timer(
@@ -563,6 +640,7 @@ def serve_forever(host: Optional[str] = None, port: Optional[int] = None,
         raise RuntimeError(f"No free port in {port}..{port + 19}")
     url = f"http://localhost:{chosen}/"
     print(f"  UltronCLI {__version__} - chat UI at {url}")
+    _print_phone_hint(chosen, host)
     print(f"  UData storage: {udata_path('_').parent}")
     print("  Press Ctrl+C to stop.")
     if open_browser:

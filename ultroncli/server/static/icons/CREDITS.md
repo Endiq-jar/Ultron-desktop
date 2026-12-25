@@ -9,5 +9,7 @@
 | `gemini.png`, `nvidia.png` | Brand logos on icon-icons.com | trademark of Google / NVIDIA respectively, used to identify the service |
 | `openrouter.svg` | simple-icons (icons.getsimpleicons.com) | CC0 1.0 |
 | `groq.svg` | Original wordmark for UltronCLI | same license as this repo |
+| `phone.svg` | Original design for UltronCLI (sidebar / phone panel) | same license as this repo |
+| `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`, `favicon-64.png` | Generated from `logo.svg` by `scripts/make_mobile_icons.py` (PWA / home-screen icons) | same license as this repo |
 
 Brand logos are used solely to identify the AI providers in the UI.

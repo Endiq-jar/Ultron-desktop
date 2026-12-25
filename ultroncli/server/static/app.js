@@ -87,7 +87,8 @@ function newChat() {
   clearMessages();
   buildWelcome();
   renderChats();
-  $("#input").focus();
+  if (!isSmall()) $("#input").focus();
+  closeDrawer();
 }
 
 function buildWelcome() {
@@ -124,6 +125,7 @@ async function openChat(id) {
     for (const m of chat.messages || []) appendStoredMessage(m);
     renderChats();
     scrollToBottom();
+    closeDrawer();
   } catch (e) { console.error(e); }
 }
 
@@ -1173,6 +1175,153 @@ async function setEmergency(on) {
   } catch (e) { alert(e.message); }
 }
 
+/* ======================= PHONE / MOBILE ======================== */
+function isSmall() {
+  return window.matchMedia("(max-width: 760px)").matches;
+}
+
+// The sidebar is a drawer on phones: "collapsed" means closed there and
+// "hidden" means collapsed on a desktop.
+function setDrawer(open) {
+  const side = $("#sidebar");
+  const back = $("#side-back");
+  if (!side) return;
+  if (open) {
+    side.classList.remove("collapsed");
+    if (back) back.classList.remove("hidden");
+  } else {
+    side.classList.add("collapsed");
+    if (back) back.classList.add("hidden");
+  }
+}
+
+function closeDrawer() {
+  if (isSmall()) setDrawer(false);
+}
+
+function fallbackCopy(text) {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand("copy"); } catch (e) { /* ignore */ }
+  document.body.removeChild(ta);
+  return Promise.resolve();
+}
+
+function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    return navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+  }
+  return fallbackCopy(text);
+}
+
+let installPrompt = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  const btn = $("#mobile-install");
+  if (btn) btn.classList.remove("hidden");
+});
+window.addEventListener("appinstalled", () => {
+  installPrompt = null;
+  const btn = $("#mobile-install");
+  if (btn) btn.classList.add("hidden");
+});
+
+async function refreshMobileDot() {
+  try {
+    const info = await api("/api/mobile");
+    state.mobile = info;
+    const dot = $("#mobile-dot");
+    if (dot) dot.classList.toggle("off", !info.ready);
+  } catch (e) { /* the dot just stays dim */ }
+}
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
+  navigator.serviceWorker.register("/sw.js", { scope: "/" })
+    .catch(() => { /* plain http on the LAN: no worker, UI still works */ });
+}
+
+async function openMobile() {
+  $("#modal-mobile").classList.remove("hidden");
+  const body = $("#mobile-body");
+  body.textContent = "reading network…";
+  try {
+    renderMobile(await api("/api/mobile"));
+  } catch (e) {
+    body.innerHTML = `<p class="err-text">could not read the network: ` +
+      `${escapeHtml(e.message)}</p>`;
+  }
+}
+
+function renderMobile(info) {
+  state.mobile = info;
+  const body = $("#mobile-body");
+  const urls = info.urls || [];
+  const rows = urls.map((u) => `<div class="url-row"><code>${escapeHtml(u)}</code>` +
+    `<button class="ghost" data-copy="${escapeHtml(u)}">Copy</button></div>`).join("");
+  let head = "";
+  if (info.ready) {
+    head = `<div class="qr-box">
+        <img src="${escapeHtml(String(info.qr))}?n=${Date.now()}"
+             alt="QR code for ${escapeHtml(String(info.qr_target))}">
+        <div class="qr-hint">Scan with your phone camera — it must be on the
+          same Wi-Fi as this PC</div>
+      </div>${rows}`;
+  } else if (info.loopback_only) {
+    head = `<p class="err-text">This server listens on localhost only, so a
+      phone cannot reach it.</p>
+      <p class="mobile-note">Stop UltronCLI and start it with
+      <code>ultroncli chat --host 0.0.0.0</code>, then reload this panel.</p>`;
+  } else {
+    head = `<p class="mobile-note">No LAN address found — connect this PC to
+      Wi-Fi or Ethernet, then reopen this panel.</p>`;
+  }
+  const installed = window.matchMedia("(display-mode: standalone)").matches;
+  body.innerHTML = `
+    <p class="mobile-note">UltronCLI runs <b>on this PC</b>; the phone is just
+    the screen. Same chats, same skills, same PC control — and your API keys
+    stay on this machine.</p>
+    ${head}
+    ${info.ready ? `<div class="install-tip">
+      <b>Keep it one tap away</b>
+      <ol>
+        <li>Open the address above, or scan the code.</li>
+        <li>Chrome / Edge: menu &rarr; <b>Install app</b> (or <b>Add to Home screen</b>).</li>
+        <li>iPhone Safari: Share &rarr; <b>Add to Home Screen</b>.</li>
+      </ol>
+      <div class="row">
+        <button id="mobile-install" class="${installPrompt && !installed ? "primary" : "hidden"}">Install app</button>
+        <span class="muted">${installed ? "already installed on this device" : ""}</span>
+      </div>
+    </div>` : ""}
+    <p class="mobile-note muted">Keep UltronCLI running on the PC while you use
+    the phone. ${escapeHtml(String(info.hostname || ""))} · port
+    ${escapeHtml(String(info.port || ""))}</p>`;
+
+  const installBtn = $("#mobile-install");
+  if (installBtn) {
+    installBtn.onclick = async () => {
+      if (!installPrompt) return;
+      installPrompt.prompt();
+      await installPrompt.userChoice.catch(() => null);
+      installPrompt = null;
+      installBtn.classList.add("hidden");
+    };
+  }
+  body.querySelectorAll("[data-copy]").forEach((btn) => {
+    btn.onclick = () => copyText(btn.dataset.copy).then(() => {
+      btn.textContent = "copied!";
+      setTimeout(() => (btn.textContent = "Copy"), 1200);
+    });
+  });
+}
+
 /* ============================ WIRE ============================== */
 function autoGrow(ta) {
   ta.style.height = "auto";
@@ -1202,8 +1351,11 @@ function wire() {
   $("#pc-clear").onclick = () => setEmergency(false);
   $("#btn-attach").onclick = () => $("#file-input").click();
   $("#file-input").onchange = (e) => { uploadFiles(e.target.files); e.target.value = ""; };
-  $("#btn-collapse").onclick = () => $("#sidebar").classList.add("collapsed");
-  $("#btn-open-side").onclick = () => $("#sidebar").classList.toggle("collapsed");
+  $("#btn-collapse").onclick = () => setDrawer(false);
+  $("#btn-open-side").onclick = () =>
+    setDrawer($("#sidebar").classList.contains("collapsed"));
+  $("#side-back").onclick = () => setDrawer(false);
+  $("#btn-mobile").onclick = openMobile;
 
   const input = $("#input");
   input.addEventListener("input", () => autoGrow(input));
@@ -1223,6 +1375,29 @@ function wire() {
     b.onclick = () => { input.value = b.textContent; sendMessage(); };
   });
 
+  // Esc closes whatever is on top - important on phones (no close button
+  // reachable when a sheet covers the screen)
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const open = [...document.querySelectorAll(".modal:not(.hidden)")].pop();
+    if (open) { open.classList.add("hidden"); return; }
+    if (isSmall()) setDrawer(false);
+  });
+
+  // a rotated / resized window must never leave the phone with a phantom
+  // backdrop over the chat
+  let resizeTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (!isSmall()) {
+        $("#side-back").classList.add("hidden");
+      } else if ($("#sidebar").classList.contains("collapsed")) {
+        $("#side-back").classList.add("hidden");
+      }
+    }, 120);
+  });
+
   // drag & drop files onto the chat
   document.addEventListener("dragover", (e) => e.preventDefault());
   document.addEventListener("drop", (e) => {
@@ -1233,10 +1408,15 @@ function wire() {
 
 async function init() {
   wire();
+  if (isSmall()) setDrawer(false);
+  registerServiceWorker();
   try { renderStatus(await api("/api/status")); } catch (e) {}
+  refreshMobileDot();
   await loadChats();
-  if (state.chats.length) openChat(state.chats[0].id);
-  else newChat();
+  if (location.search.includes("new=1") || !state.chats.length) newChat();
+  else openChat(state.chats[0].id);
+  // deep link: /#phone opens the pairing panel (used by the docs / QR page)
+  if (location.hash === "#phone") openMobile();
 }
 
 init();

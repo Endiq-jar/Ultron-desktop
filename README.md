@@ -48,7 +48,8 @@ things"), and
 | 📋 | **Autonomous task planner** | Breaks instructions into verified steps with dependencies, risk levels, approval checkpoints, retries, progress and full history. Never claims success without verifying. |
 | 🛡️ | **3-level security** | automatic / approval-required / restricted. Level-3 actions (credentials, disabling security) are always denied; privileged ops trigger a real UAC prompt; secrets are redacted from logs; API keys can be Fernet-encrypted on disk. |
 | 🖼️ | **Screen vision** | Captures the desktop, OCRs it locally (tesseract/WinRT when present), asks Gemini/NIM for vision when configured, and verifies that actions actually changed the screen. |
-| 🏗️ | **Windows autobuild** | GitHub Actions builds all three targets: **x64, x86, x32** — single-file exes + portable zip. |
+| 📱 | **Phone / mobile** | The same chat UI is **responsive and installable** on a phone: scan the QR in the **Phone** panel, pick chats, run skills and watch deep thinking — the PC does the work, the keys stay on the PC. |
+| 🏗️ | **Autobuild for every CPU** | GitHub Actions builds **x64, x86, arm64 (Windows on Arm) and x32** — single-file exes + portable zip, bundled into `UltronCLI-xdev`. |
 
 ---
 
@@ -163,29 +164,57 @@ Back up the folder to keep your skills and memory; delete `cache/` freely.
 
 Details: [`docs/learning.md`](docs/learning.md) ·
 [`docs/skills.md`](docs/skills.md) ·
+[`docs/mobile.md`](docs/mobile.md) ·
 [`docs/architecture.md`](docs/architecture.md)
 
 ---
 
-## Windows autobuild (x64 · x86 · x32 · xdev)
+## On your phone (no app store, no extra deps)
+
+UltronCLI runs **on the PC** and serves its chat UI over HTTP, so a phone on
+the same Wi-Fi gets the whole app: chats, skills, PC control, deep thinking.
+
+1. Start it on the PC: `ultroncli chat` (it binds `0.0.0.0:8787` and prints
+   the LAN address a phone can use).
+2. Open **Phone** in the PC sidebar (or press ☰ on the phone) and scan the QR
+   code with the phone camera.
+3. Add it to the home screen — Chrome/Edge: *Install app*; iPhone Safari:
+   *Share → Add to Home Screen*. It then opens full screen like a native app.
+
+On the phone you get an off-canvas chat drawer, a safe-area aware composer,
+16 px inputs (no iOS zoom), full-screen sheets instead of cramped modals,
+touch-sized buttons, an installable web app (manifest + icons + service worker
+shell cache), and a QR/URL panel with copy buttons plus a clear warning when
+the server is bound to localhost only.
+
+Details and troubleshooting: [`docs/mobile.md`](docs/mobile.md).
+
+---
+
+## Autobuild (x64 · x86 · arm64 · x32 · xdev)
 
 CI workflow: [`.github/workflows/windows-build.yml`](.github/workflows/windows-build.yml)
 
-| Target | Python | Output |
-|--------|--------|--------|
-| **x64** | 64-bit | `UltronCLI-x64.exe` (single file) |
-| **x86** | 32-bit | `UltronCLI-x86.exe` (single file) |
-| **x32** | 32-bit | `UltronCLI-x32-portable.zip` (folder build + `.bat`, no unpack delay) |
-| **xdev** | all | one bundle with **everything**: `UltronCLI-x64.exe` + `UltronCLI-x86.exe` + `UltronCLI-x32-portable.zip` |
+| Target | Runner / Python | Output |
+|--------|-----------------|--------|
+| **x64** | `windows-latest`, 64-bit | `UltronCLI-x64.exe` (single file) |
+| **x86** | `windows-latest`, 32-bit | `UltronCLI-x86.exe` (single file) |
+| **arm64** | `windows-11-arm`, native ARM64 | `UltronCLI-arm64.exe` (single file — Windows on Arm / Snapdragon) |
+| **x32** | `windows-latest`, 32-bit | `UltronCLI-x32-portable.zip` (folder build + `.bat`, no unpack delay) |
+| **xdev** | all of the above | one bundle with **everything**: x64 + x86 + arm64 exes + the x32 portable zip |
 
 Runs on every push touching the app, and on tags `v*` — which also creates
 a GitHub Release with every executable attached. The `UltronCLI-xdev`
-artifact is assembled after the x64/x86 jobs finish and contains the
-x64 exe, the x86 exe and the x32 portable zip together. Manually: **Actions →
-Windows Build → Run workflow** (choose `all` / `x64` / `x86` / `x32`).
+artifact is assembled after the per-arch jobs finish and contains the x64,
+x86 and arm64 exes plus the x32 portable zip together. Manually: **Actions →
+Windows Build → Run workflow** (choose `all` / `x64` / `x86` / `arm64` / `x32`).
 
-Locally: `ultroncli build --arch all` (needs `pip install pyinstaller`
-and the matching Python architecture).
+`arm64` is built natively on the free `windows-11-arm` runner: PyInstaller
+cannot cross-compile, so an ARM64 exe has to come from ARM64 hardware — the
+job asserts `platform.machine()` is `ARM64` before it builds.
+
+Locally: `ultroncli build --arch all` builds x64/x86/x32 on the host;
+`python scripts/build_windows.py --arch arm64 --onefile` on an ARM machine.
 
 ---
 
@@ -207,7 +236,7 @@ protection, install confirmation — all on by default.
 ## Development
 
 ```bash
-python -m unittest discover -s tests -v   # 106 offline tests, no network
+python -m unittest discover -s tests -v   # offline tests, no network
 python -m ultroncli chat                  # dev server (http://0.0.0.0:8787)
 ULTRON_MOCK=1 python -m ultroncli run "test task"   # offline agent loop
 ```
@@ -230,7 +259,8 @@ ultroncli/
 ├── modules/             # builder, browser, slides, system_fix,
 │                        # installer, coder, reader, research, footprint
 └── server/              # stdlib HTTP + SSE API, static chat UI
-                         # (Providers page + PC Control page included)
+                         # (Providers / PC Control / Phone pages included;
+                         #  mobile.py = LAN URLs, qr.py = QR encoder)
 ```
 
 ## License

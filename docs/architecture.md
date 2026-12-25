@@ -9,12 +9,14 @@ grows with you" - learning loop).
 ```
                      ┌────────────────────────────────────────────┐
                      │                 UI (server/static)         │
-                     │  chat + ⚙ Providers + 🖥 PC Control pages  │
+                     │  chat + ⚙ Providers + 🖥 PC Control        │
+                     │  + 📱 Phone (LAN URL + QR for mobile)      │
                      └───────────────┬────────────────────────────┘
                                      │  REST + SSE (stdlib HTTP)
                      ┌───────────────▼────────────────────────────┐
                      │            server/httpd.py                  │
                      │  /api/chat /api/providers* /api/pc* ...    │
+                     │  /api/mobile (+ /qr.svg) = phone pairing   │
                      └───────────────┬────────────────────────────┘
                                      │
         ┌────────────────────────────▼─────────────────────────────┐
