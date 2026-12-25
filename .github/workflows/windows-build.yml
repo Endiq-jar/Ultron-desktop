@@ -107,13 +107,20 @@ jobs:
       - name: Smoke test the artifact
         shell: bash
         run: |
+          # the exe must actually start on THIS architecture: a PyInstaller
+          # build for the wrong CPU (or a broken bundle) still "builds"
           if [ "${{ matrix.arch }}" = "x32" ]; then
             # portable build: unzip first
             cd dist && unzip -q UltronCLI-x32-portable.zip -d smoke && cd smoke
-            ./UltronCLI-x32-portable.exe status || true
+            out=$(./UltronCLI-x32-portable.exe status 2>&1 || true)
           else
-            ./dist/UltronCLI-${{ matrix.arch }}.exe status || true
+            out=$(./dist/UltronCLI-${{ matrix.arch }}.exe status 2>&1 || true)
           fi
+          echo "$out"
+          echo "$out" | grep -q "UltronCLI" || {
+            echo "::error::UltronCLI-${{ matrix.arch }} did not start on this runner"
+            exit 1
+          }
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -162,7 +169,12 @@ jobs:
         shell: bash
         run: |
           cd dist && unzip -q UltronCLI-x32-portable.zip -d smoke && cd smoke
-          ./UltronCLI-x32-portable.exe status || true
+          out=$(./UltronCLI-x32-portable.exe status 2>&1 || true)
+          echo "$out"
+          echo "$out" | grep -q "UltronCLI" || {
+            echo "::error::the portable build did not start"
+            exit 1
+          }
 
       - name: Download the x64 / x86 / arm64 executables
         uses: actions/download-artifact@v4
